@@ -1,0 +1,22 @@
+# Dev-only tools (never shipped)
+
+## vistadb-patch
+Byte-patches `input/VistaDB.NET20.dll` so it runs on Linux/macOS .NET (stubs its WMI free-memory probe).
+Needs `work/tools/Mono.Cecil.dll` (from the ILSpy 11.2 release zip; used read-only to locate the method).
+```
+cd tools/vistadb-patch
+dotnet build -c Release
+mkdir -p ../../work/oracle
+dotnet bin/Release/net10.0/patch.dll ../../input/VistaDB.NET20.dll ../../work/oracle/VistaDB.NET20.dll
+```
+
+## vistadb-oracle
+Runs the patched DLL as the reference implementation for the Rust `vistadb3` crate.
+```
+cd tools/vistadb-oracle
+dotnet build -c Release
+dotnet bin/Release/net8.0/oracle.dll schema ../../input/profile.data
+dotnet bin/Release/net8.0/oracle.dll dump   ../../input/profile.data ../../work/oracle-dump
+dotnet bin/Release/net8.0/oracle.dll exp1   ../../work/exp/t.vdb3
+```
+Requires .NET 8 runtime + .NET 10 SDK. `nuget.config` clears package sources (no packages needed).

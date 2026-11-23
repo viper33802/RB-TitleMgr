@@ -1,0 +1,4 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework><Nullable>disable</Nullable><NoWarn>MSB3277;CS0618</NoWarn><UseAppHost>false</UseAppHost><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>
+  <ItemGroup><ProjectReference Include="stub/System.Management.csproj" /></ItemGroup><ItemGroup><Reference Include="VistaDB.NET20"><HintPath>../../work/oracle/VistaDB.NET20.dll</HintPath></Reference></ItemGroup>
+</Project>

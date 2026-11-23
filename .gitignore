@@ -34,3 +34,7 @@ dist/
 dist-ssr/
 *.local
 *.log
+
+# .NET dev tools build output
+tools/**/bin/
+tools/**/obj/
