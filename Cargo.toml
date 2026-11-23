@@ -14,3 +14,13 @@ lto = true
 opt-level = 3
 panic = "abort"
 strip = true
+
+# data crates do heavy scans (25.8M-record archive); keep dev builds usable
+[profile.dev.package.plc-archive]
+opt-level = 3
+[profile.dev.package.vistadb3]
+opt-level = 3
+[profile.dev.package.rbrecord]
+opt-level = 3
+[profile.dev.package.labels]
+opt-level = 3

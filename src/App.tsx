@@ -1,7 +1,8 @@
 import { AllCommunityModule, ModuleRegistry } from "ag-grid-community";
 import { useCallback, useEffect, useState } from "react";
-import { api, type Status } from "./api";
+import { api, type Status, type TitleRow } from "./api";
 import Inventory from "./views/Inventory";
+import Labels from "./views/Labels";
 import SettingsView from "./views/Settings";
 import Tables from "./views/Tables";
 import Titles from "./views/Titles";
@@ -9,13 +10,14 @@ import "./App.css";
 
 ModuleRegistry.registerModules([AllCommunityModule]);
 
-const TABS = ["Titles", "Inventory", "Tables", "Settings"] as const;
+const TABS = ["Titles", "Labels", "Inventory", "Tables", "Settings"] as const;
 type Tab = (typeof TABS)[number];
 
 export default function App() {
   const [tab, setTab] = useState<Tab>("Titles");
   const [status, setStatus] = useState<Status | null>(null);
   const [inventoryJump, setInventoryJump] = useState<number | null>(null);
+  const [labelTitle, setLabelTitle] = useState<TitleRow | null>(null);
 
   const refresh = useCallback(() => api.status().then(setStatus).catch(console.error), []);
   useEffect(() => {
@@ -37,15 +39,20 @@ export default function App() {
             </button>
           ))}
         </nav>
-        <span className="readonly">read-only</span>
+        <span className="readonly">data files read-only</span>
       </header>
       <main>
         {tab === "Titles" && (
           <Titles
             enabled={!!status?.profileOpen}
             inventoryOpen={!!status?.inventoryOpen}
+            onMakeLabel={(t) => {
+              setLabelTitle(t);
+              setTab("Labels");
+            }}
           />
         )}
+        {tab === "Labels" && <Labels profileOpen={!!status?.profileOpen} inventoryOpen={!!status?.inventoryOpen} initialTitle={labelTitle} />}
         {tab === "Inventory" && (
           <Inventory enabled={!!status?.inventoryOpen} total={status?.inventoryRecords ?? 0} jump={inventoryJump} onJumped={() => setInventoryJump(null)} />
         )}

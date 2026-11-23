@@ -1,14 +1,59 @@
 //! Persistent app settings (JSON in the per-user app config dir). Keys mirror the legacy
 //! TitleManager config where they still apply.
 
-use std::path::PathBuf;
+use std::{collections::BTreeMap, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
+/// Label printing settings. Defaults reproduce SLS12_TitleBarcodes.V6_2.py.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LabelSettings {
+    pub layout: labels::Layout,
+    pub formats: Vec<labels::MediaFormat>,
+    /// ProductType name -> media format id. Legacy app mapped only some types (and spelled
+    /// "WiiU"); unmapped types silently reused the previous format.
+    pub type_formats: BTreeMap<String, u32>,
+    /// Start of the search for the next free barcode (legacy: 200000000).
+    pub barcode_start: String,
+}
+
+impl Default for LabelSettings {
+    fn default() -> Self {
+        let map = [
+            ("DVD", 1),
+            ("DigitalCode", 1),
+            ("Blu-ray", 2),
+            ("3D Blu-Ray", 2),
+            ("4K UHD", 3),
+            ("Wii", 4),
+            ("Wii U", 4),
+            ("DS", 4),
+            ("Nintendo Switch", 4),
+            ("Xbox 360", 5),
+            ("Xbox One", 5),
+            ("Xbox Series X/S", 5),
+            ("PS2", 6),
+            ("PS3", 6),
+            ("PS4", 6),
+            ("PS5", 6),
+            ("PSP", 6),
+            ("PC", 1),
+        ];
+        LabelSettings {
+            layout: labels::Layout::default(),
+            formats: labels::default_formats(),
+            type_formats: map.iter().map(|(k, v)| (k.to_string(), *v)).collect(),
+            barcode_start: "200000000".into(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
+    pub labels: LabelSettings,
     /// profile.data (VistaDB 3.5) - legacy `DBfile`
     pub profile_path: String,
     /// inventory.data (ProductLookupCatalog) - legacy `InvDataPath`
@@ -20,10 +65,14 @@ pub struct Settings {
     pub igdb_client_secret: String,
 }
 
-fn path(app: &AppHandle) -> Result<PathBuf, String> {
+pub fn config_file(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
     let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    Ok(dir.join("settings.json"))
+    Ok(dir.join(name))
+}
+
+fn path(app: &AppHandle) -> Result<PathBuf, String> {
+    config_file(app, "settings.json")
 }
 
 pub fn load(app: &AppHandle) -> Settings {

@@ -1,7 +1,8 @@
 mod data;
+mod labels_cmd;
 mod settings;
 
-use std::sync::Mutex;
+use std::sync::RwLock;
 
 use tauri::Manager;
 
@@ -10,12 +11,12 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
-        .manage(Mutex::new(data::AppState::default()))
+        .manage(RwLock::new(data::AppState::default()))
         .setup(|app| {
             // open the data files remembered in settings
             let s = settings::load(app.handle());
             let state = app.state::<data::Shared>();
-            data::open_from_settings(&mut state.lock().unwrap(), &s);
+            data::open_from_settings(&mut state.write().unwrap(), &s);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -29,6 +30,15 @@ pub fn run() {
             data::inventory_page,
             data::inventory_find,
             data::inventory_by_title,
+            labels_cmd::label_defaults,
+            labels_cmd::sheet_get,
+            labels_cmd::sheet_add,
+            labels_cmd::sheet_remove,
+            labels_cmd::sheet_clear,
+            labels_cmd::sheet_export,
+            labels_cmd::label_modules,
+            labels_cmd::title_code,
+            labels_cmd::next_free_barcode,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

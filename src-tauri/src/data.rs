@@ -1,7 +1,7 @@
 //! Read-only data access for the UI: opens profile.data / inventory.data and exposes
 //! Tauri commands. Writes come later, once the VistaDB writer exists.
 
-use std::{collections::HashMap, sync::Mutex};
+use std::{collections::HashMap, sync::RwLock};
 
 use base64::Engine;
 use plc_archive::Archive;
@@ -19,7 +19,13 @@ pub struct AppState {
     errors: Vec<String>,
 }
 
-pub type Shared = Mutex<AppState>;
+pub type Shared = RwLock<AppState>;
+
+impl AppState {
+    pub fn inventory(&self) -> Option<&Archive> {
+        self.inv.as_ref()
+    }
+}
 
 type CmdResult<T> = Result<T, String>;
 
@@ -83,22 +89,22 @@ pub fn open_from_settings(st: &mut AppState, s: &Settings) {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_settings(app: AppHandle) -> Settings {
     settings::load(&app)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn save_settings(app: AppHandle, state: State<Shared>, settings: Settings) -> CmdResult<Status> {
     settings::save(&app, &settings)?;
-    let mut st = state.lock().map_err(err)?;
+    let mut st = state.write().map_err(err)?;
     open_from_settings(&mut st, &settings);
     Ok(status_of(&st))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn status(state: State<Shared>) -> CmdResult<Status> {
-    let st = state.lock().map_err(err)?;
+    let st = state.read().map_err(err)?;
     Ok(status_of(&st))
 }
 
@@ -121,9 +127,9 @@ fn value_display(v: &Value) -> String {
 }
 
 /// Rows of any table. `Value` record text is flattened to one column per record field.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn table_rows(state: State<Shared>, name: String) -> CmdResult<TableRows> {
-    let st = state.lock().map_err(err)?;
+    let st = state.read().map_err(err)?;
     let db = st.db.as_ref().ok_or("profile.data is not open")?;
     let t = db.table(&name).ok_or_else(|| format!("no table {name}"))?;
     let mut columns: Vec<String> = t.columns.iter().map(|c| c.name.clone()).collect();
@@ -205,9 +211,9 @@ fn short_date(s: &str) -> String {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn titles(state: State<Shared>) -> CmdResult<Vec<TitleRow>> {
-    let st = state.lock().map_err(err)?;
+    let st = state.read().map_err(err)?;
     let db = st.db.as_ref().ok_or("profile.data is not open")?;
     let types = lookup(db, "ProductType", "product_type_name");
     let type_family: HashMap<i64, i64> = records(db, "ProductType")
@@ -262,9 +268,9 @@ pub struct TitleDetail {
     raw: String,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn title_detail(state: State<Shared>, product_id: String) -> CmdResult<Option<TitleDetail>> {
-    let st = state.lock().map_err(err)?;
+    let st = state.read().map_err(err)?;
     let db = st.db.as_ref().ok_or("profile.data is not open")?;
     let t = db.table("ProductCatalog").ok_or("no ProductCatalog table")?;
     let Some(row) = db.find_by_key(t, &product_id).map_err(err)? else { return Ok(None) };
@@ -282,9 +288,9 @@ pub fn title_detail(state: State<Shared>, product_id: String) -> CmdResult<Optio
 }
 
 /// Poster/art from the Cache table as a data URL.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn cache_image(state: State<Shared>, name: String) -> CmdResult<Option<String>> {
-    let st = state.lock().map_err(err)?;
+    let st = state.read().map_err(err)?;
     let db = st.db.as_ref().ok_or("profile.data is not open")?;
     let Some(t) = db.table("Cache") else { return Ok(None) };
     let Some(row) = db.find_by_key(t, &name).map_err(err)? else { return Ok(None) };
@@ -314,9 +320,9 @@ fn inv_row(index: u64, i: plc_archive::Inventory) -> InvRow {
     InvRow { index, barcode: i.barcode, title_id: i.title_id, status: i.code.name(), rentals: i.total_rental_count }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn inventory_page(state: State<Shared>, start: u64, count: u64) -> CmdResult<Vec<InvRow>> {
-    let st = state.lock().map_err(err)?;
+    let st = state.read().map_err(err)?;
     let a = st.inv.as_ref().ok_or("inventory.data is not open")?;
     Ok(a.range(start, count.min(5000)).into_iter().enumerate().map(|(i, r)| inv_row(start + i as u64, r)).collect())
 }
@@ -329,9 +335,9 @@ pub struct InvFind {
     position: u64,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn inventory_find(state: State<Shared>, barcode: String) -> CmdResult<InvFind> {
-    let st = state.lock().map_err(err)?;
+    let st = state.read().map_err(err)?;
     let a = st.inv.as_ref().ok_or("inventory.data is not open")?;
     Ok(match a.search(barcode.trim()) {
         Ok(i) => InvFind { found: a.get(i).map(|r| inv_row(i, r)), position: i },
@@ -339,9 +345,9 @@ pub fn inventory_find(state: State<Shared>, barcode: String) -> CmdResult<InvFin
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn inventory_by_title(state: State<Shared>, title_id: u32) -> CmdResult<Vec<InvRow>> {
-    let st = state.lock().map_err(err)?;
+    let st = state.read().map_err(err)?;
     let a = st.inv.as_ref().ok_or("inventory.data is not open")?;
     Ok(a.find_by_title(title_id).into_iter().map(|(i, r)| inv_row(i, r)).collect())
 }

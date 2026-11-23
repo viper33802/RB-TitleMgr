@@ -2,7 +2,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { useEffect, useState } from "react";
 import { api, type Settings, type Status } from "../api";
 
-const EMPTY: Settings = { profilePath: "", inventoryPath: "", exportFolder: "", tmdbToken: "", igdbClientId: "", igdbClientSecret: "" };
+const EMPTY = { profilePath: "", inventoryPath: "", exportFolder: "", tmdbToken: "", igdbClientId: "", igdbClientSecret: "" } as Settings;
 
 export default function SettingsView({ onSaved }: { onSaved: (s: Status) => void }) {
   const [s, setS] = useState<Settings>(EMPTY);
@@ -12,7 +12,7 @@ export default function SettingsView({ onSaved }: { onSaved: (s: Status) => void
     api.getSettings().then(setS).catch((e) => setMsg(String(e)));
   }, []);
 
-  const pickFile = async (key: keyof Settings, title: string) => {
+  const pickFile = async (key: "profilePath" | "inventoryPath", title: string) => {
     const p = await open({ title, multiple: false, directory: false, filters: [{ name: "Redbox data", extensions: ["data", "*"] }] });
     if (typeof p === "string") setS({ ...s, [key]: p });
   };
@@ -22,7 +22,8 @@ export default function SettingsView({ onSaved }: { onSaved: (s: Status) => void
   };
   const save = async () => {
     try {
-      const st = await api.saveSettings(s);
+      const cur = await api.getSettings(); // label settings are edited on the Labels tab
+      const st = await api.saveSettings({ ...s, labels: cur.labels });
       onSaved(st);
       setMsg(st.errors.length ? st.errors.join("; ") : "Saved and opened.");
     } catch (e) {
@@ -30,7 +31,8 @@ export default function SettingsView({ onSaved }: { onSaved: (s: Status) => void
     }
   };
 
-  const field = (key: keyof Settings, label: string, browse?: () => void, secret = false) => (
+  type TextKey = Exclude<keyof Settings, "labels">;
+  const field = (key: TextKey, label: string, browse?: () => void, secret = false) => (
     <div className="field" key={key}>
       <label>{label}</label>
       <input type={secret ? "password" : "text"} value={s[key]} onChange={(e) => setS({ ...s, [key]: e.target.value })} />

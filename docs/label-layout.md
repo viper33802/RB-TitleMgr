@@ -1,6 +1,6 @@
 # Label layout parameters (from `SLS12_TitleBarcodes.V6_2.py`)
 
-These values become **user-adjustable app settings** (Settings > Labels) so print alignment can be tuned without code changes. Defaults must reproduce the V6.2 script output exactly.
+Implemented in `crates/labels` (`Layout`, defaults = script) and editable on the **Labels** tab (Adjust layout...). Defaults reproduce the V6.2 script; verified by `tools/label-parity` (rasterized diff + DataMatrix decode). A whole-sheet nudge (X/Y mm) was added for printer alignment.
 
 ## Units quirk (must be preserved)
 fpdf's default unit is **mm**. The script converts sheet geometry with `inches_to_points(in) = in * 24`, so 1 sheet-inch is placed at 24 mm instead of 25.4 mm (a 0.945 scale). All other offsets below are raw **mm**. This was tuned against the printer, so the default stays `24.0` and it is exposed as `sheet_scale_mm_per_in`.

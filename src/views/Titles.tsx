@@ -5,7 +5,7 @@ import { api, type InvRow, type TitleDetail, type TitleRow } from "../api";
 
 const FAMILIES = ["All", "Movies", "Games"] as const;
 
-export default function Titles({ enabled, inventoryOpen }: { enabled: boolean; inventoryOpen: boolean }) {
+export default function Titles({ enabled, inventoryOpen, onMakeLabel }: { enabled: boolean; inventoryOpen: boolean; onMakeLabel: (t: TitleRow) => void }) {
   const [rows, setRows] = useState<TitleRow[]>([]);
   const [error, setError] = useState("");
   const [quick, setQuick] = useState("");
@@ -65,12 +65,12 @@ export default function Titles({ enabled, inventoryOpen }: { enabled: boolean; i
           />
         </div>
       </div>
-      {selected && <TitlePanel title={selected} inventoryOpen={inventoryOpen} onClose={() => setSelected(null)} />}
+      {selected && <TitlePanel title={selected} inventoryOpen={inventoryOpen} onClose={() => setSelected(null)} onMakeLabel={onMakeLabel} />}
     </div>
   );
 }
 
-function TitlePanel({ title, inventoryOpen, onClose }: { title: TitleRow; inventoryOpen: boolean; onClose: () => void }) {
+function TitlePanel({ title, inventoryOpen, onClose, onMakeLabel }: { title: TitleRow; inventoryOpen: boolean; onClose: () => void; onMakeLabel: (t: TitleRow) => void }) {
   const [detail, setDetail] = useState<TitleDetail | null>(null);
   const [img, setImg] = useState<string | null>(null);
   const [inv, setInv] = useState<InvRow[] | null>(null);
@@ -89,6 +89,7 @@ function TitlePanel({ title, inventoryOpen, onClose }: { title: TitleRow; invent
     <aside className="pane detail">
       <div className="toolbar">
         <strong>{title.longName}</strong>
+        <button onClick={() => onMakeLabel(title)}>Make label</button>
         <button onClick={onClose}>✕</button>
       </div>
       <div className="detail-body">

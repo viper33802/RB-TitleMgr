@@ -1,6 +1,39 @@
 import { invoke } from "@tauri-apps/api/core";
 
+export type MediaFormat = { id: number; name: string; rgb: [number, number, number] };
+export type CodePlacement = { x: number; y: number; w: number; h: number; rotated: boolean };
+export type Square = { x: number; y: number; size: number; fill: "format" | "black" };
+export type TextPart = "barcodeHead" | "barcodeTail" | "titleHead" | "titleTail";
+export type TextCell = { x: number; y: number; part: TextPart };
+export type Layout = {
+  columns: number;
+  rows: number;
+  sheetScaleMmPerIn: number;
+  marginLeftIn: number;
+  marginTopIn: number;
+  labelWidthIn: number;
+  labelHeightIn: number;
+  spacingHIn: number;
+  spacingVIn: number;
+  originOffsetXMm: number;
+  originOffsetYMm: number;
+  nudgeXMm: number;
+  nudgeYMm: number;
+  codes: CodePlacement[];
+  squares: Square[];
+  texts: TextCell[];
+  fontSizePt: number;
+  textCellWMm: number;
+  textCellHMm: number;
+  textCellMarginMm: number;
+  dmModulePx: number;
+  dmMarginPx: number;
+};
+export type LabelSettings = { layout: Layout; formats: MediaFormat[]; typeFormats: Record<string, number>; barcodeStart: string };
+export type Label = { position: number; barcode: string; formatId: number; title: string };
+
 export type Settings = {
+  labels: LabelSettings;
   profilePath: string;
   inventoryPath: string;
   exportFolder: string;
@@ -53,4 +86,15 @@ export const api = {
   inventoryPage: (start: number, count: number) => invoke<InvRow[]>("inventory_page", { start, count }),
   inventoryFind: (barcode: string) => invoke<InvFind>("inventory_find", { barcode }),
   inventoryByTitle: (titleId: number) => invoke<InvRow[]>("inventory_by_title", { titleId }),
+  labelDefaults: () => invoke<LabelSettings>("label_defaults"),
+  sheetGet: () => invoke<Label[]>("sheet_get"),
+  sheetAdd: (label: Label) => invoke<Label[]>("sheet_add", { label }),
+  sheetRemove: (position: number) => invoke<Label[]>("sheet_remove", { position }),
+  sheetClear: () => invoke<Label[]>("sheet_clear"),
+  sheetExport: (open: boolean) => invoke<string>("sheet_export", { open }),
+  labelModules: (barcode: string) => invoke<boolean[][] | null>("label_modules", { barcode }),
+  titleCode: (title: string) => invoke<string>("title_code", { title }),
+  nextFreeBarcode: (start: string) => invoke<string>("next_free_barcode", { start }),
 };
+
+export const rgbCss = (rgb: [number, number, number]) => `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
