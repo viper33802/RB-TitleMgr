@@ -10,17 +10,24 @@ extracted/
 inventory/manifest-*.jsonl
 work/
 
-# live/sample Redbox data files (300-500 MB each; GitHub hard limit is 100 MB)
+# Redbox data files the app opens/updates (external inputs, not part of the app;
+# sample copies are 300-500 MB and stay local)
 *.data
 *.data.working
 *.data.backup
 input/*.data
 
-# .NET build output
-bin/
-obj/
-publish/
-artifacts/
-*.user
+# Rust / Tauri
+target/
+src-tauri/gen/
+
+# Node / frontend
+node_modules/
+dist/
+*.tsbuildinfo
+
+# editors
 .vs/
 .idea/
+.vscode/*
+!.vscode/extensions.json

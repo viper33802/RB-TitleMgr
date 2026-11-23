@@ -1,48 +1,56 @@
 # Framework decision - 2026-11-23
 
-## What the legacy app is
+**Tauri 2 - Rust backend, React + TypeScript frontend, AG Grid Community.**
+
+> Correction note: commit `8644d32` recorded a .NET 10 / Avalonia stack before the
+> framework had been decided. That was premature; this document supersedes it.
+
+## What the legacy app does
 `input/RB_TitleMgr.Export.ps1` (PS Studio export, ~6k lines, UTF-16LE):
 - WinForms UI: 1 Form, TabControl (4 tabs), 6 DataGridViews (~49 columns), ~40 RadioButtons, ~34 Buttons, Open/Save/Folder dialogs.
-- `profile.data` - **VistaDB 3.5** database via `VistaDB.NET20.dll`. Tables: ProductCatalog (11,695), ProductGroup (9,522), ProductType (18), Genres (40), ProductFamily (3), ProductRating (19). `Value` columns hold Redbox's `{ key = value , ... }` record text. Full CRUD (SELECT/INSERT/UPDATE/DELETE + Cache table insert).
-- `inventory.data` - Redbox ProductLookupCatalog archive via `Redbox.ProductLookupCatalog.dll` (`Archive`, `MemoryArchive`, `Inventory`{Barcode, TitleId, Code, TotalRentalCount}). 25,790,285 fixed-size 18-byte records, sorted by barcode; app does binary search, Find, Write.
-- Metadata lookups: TMDB (bearer token) and IGDB (Twitch OAuth client-credentials) REST APIs.
-- Settings JSON: data paths, label script path, export folder, TMDB/IGDB creds.
-- Working/backup copy workflow for the live data files.
-- Labels: shells out to `SLS12_TitleBarcodes.V6_2.py` (pylibdmtx 8x18 DataMatrix, Pillow, fpdf, PyPDF2) -> 4x5 label sheet PDF, color-coded by format.
+- Opens and updates two **external** Redbox data files chosen in settings (they are not part of the app):
+  - `profile.data` - VistaDB 3.5 database. Tables: ProductCatalog, ProductGroup, ProductType, Genres, ProductFamily, ProductRating, Cache. `Value` columns hold Redbox's `{ key = value , ... }` record text. Full CRUD.
+  - `inventory.data` - Redbox ProductLookupCatalog archive: header + fixed 18-byte records (Barcode, TitleId, Code, TotalRentalCount) sorted by barcode; binary search, find, write.
+- Working-copy / backup / replace-live workflow for those files.
+- Metadata lookups: TMDB (bearer token), IGDB (Twitch OAuth client credentials).
+- Settings JSON: data paths, export folder, TMDB/IGDB credentials.
+- Labels: shells out to `SLS12_TitleBarcodes.V6_2.py` (pylibdmtx 8x18 DataMatrix, Pillow, fpdf, PyPDF2) -> 4x5 label-sheet PDF, color-coded by format.
 
-## Deciding constraint: VistaDB 3
-VistaDB 3 is a proprietary, undocumented, .NET-only embedded database. Any non-.NET stack (Tauri, Electron, Flutter, Python/Qt) would require reverse-engineering its storage format before the app could read a single title. So the stack must be able to host the existing managed DLLs.
-
-### Verified 2026-11-23 (.NET 8 SDK, Ubuntu 24.04 x64, real sample files)
-| Test | Result |
+## Options reviewed
+| Stack | Verdict |
 |---|---|
-| Load `VistaDB.NET20.dll` (v3.5.1.84, .NET 2.0) | OK |
-| Open `profile.data` read-only, count all 6 tables | OK (after registering `CodePagesEncodingProvider` - needs cp1252) |
-| INSERT / UPDATE / DELETE in a transaction + commit on a copy | OK |
-| Load `Redbox.ProductLookupCatalog.dll` (.NET 4) | OK |
-| `MemoryArchive.Open(inventory.data)`, index, `Archive.Find` | OK, 25,790,285 records |
+| **Tauri 2 (Rust + TS)** | **Chosen.** Small native binaries; web UI gives the best data grids; Rust suits page-level binary formats and memory-mapping a ~0.5 GB archive. |
+| Go + Wails | Close second; thinner PDF/DataMatrix ecosystem, smaller framework community. |
+| Electron + TS | 150 MB+ bundles, high memory; no advantage over Tauri for this app. |
+| Python + PySide6 | Reuses label script, but per-OS packaging pain, large bundles, native libdmtx bundling. |
+| .NET 10 + Avalonia | Legacy DLLs run unchanged (verified), but not preferred; would ship a commercial DLL. |
+| Flutter / Compose MP | Weaker grid story; nothing favours them. |
 
-Required at startup:
-```csharp
-System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
-```
-The data file must be writable (not read-only attribute) or VistaDB opens fail with Error 108.
+## Stack
+| Layer | Pick |
+|---|---|
+| Shell | Tauri 2 |
+| Backend | Rust (workspace crates) |
+| Frontend | React + TypeScript (Vite) |
+| Grid | AG Grid Community (MIT) via `ag-grid-react` |
+| profile.data | `crates/vistadb3` - native Rust reader/writer, reverse-engineered |
+| inventory.data | `crates/plc-archive` - native Rust reader/writer (memory-mapped) |
+| HTTP | `reqwest` + `serde_json` |
+| Labels | Rust DataMatrix + PDF crates (8x18 rectangular output to be verified against pylibdmtx) |
+| CI / packaging | GitHub Actions matrix (windows, macos, ubuntu runners); Tauri bundler |
 
-## Choice
-| Layer | Pick | Why |
-|---|---|---|
-| Runtime | **.NET 10 LTS** | Hosts both legacy DLLs unchanged; LTS to Nov 2028 (.NET 8 support ends Nov 2026). |
-| UI | **Avalonia UI 11** (MIT) | Mature desktop UI on Win/macOS/Linux; DataGrid, TabControl, native file dialogs map 1:1 from the WinForms layout. MAUI has no Linux; WinForms/WPF are Windows-only. |
-| Pattern | MVVM via CommunityToolkit.Mvvm | Separates DB/API services from views; testable. |
-| profile.data | VistaDB.NET20.dll (referenced as lib) | Proven above. Parameterized queries replace string-built SQL. |
-| inventory.data | ProductLookupCatalog.dll now -> native C# reader/writer later | 18-byte fixed records + header; small surface (Open/Find/FindIndex/indexer/Write). Removes a Redbox binary dependency. |
-| HTTP/JSON | HttpClient + System.Text.Json | Built in. |
-| Labels | ZXing.Net (DataMatrix, forced rectangular 8x18) + PDFsharp 6 (MIT) | Removes Python + 4 pip packages; one self-contained binary. |
-| Settings | JSON in per-user app-data dir | Same keys as legacy config. |
-| Packaging | `dotnet publish -r <rid> --self-contained -p:PublishSingleFile=true`; macOS `.app` bundle script; GitHub Actions matrix build | No runtime install on target machines. |
+## VistaDB 3 reverse-engineering
+No public spec or reader exists. Observations from the sample `profile.data`:
+- Not encrypted or compressed; record `Value` text is plain ASCII; schema catalog strings are UTF-16LE.
+- Record/blob data aligned to 1 KB pages; Cache table holds ~10.7k raw JPEG blobs.
+- `VistaDB.NET20.dll` (3.5.1.84) is name-obfuscated but decompilable IL.
+
+**Test oracle (dev-only, never shipped):** the original DLL runs on .NET 8 under Linux and opens/edits the sample files (verified 2026-11-23: read all tables; INSERT/UPDATE/DELETE + commit on a copy; requires registering `CodePagesEncodingProvider` for cp1252). The Rust implementation is validated by differential tests against it.
+
+Plan: read-only first (all tables, round-trip against oracle dumps), then writes (in-place page edits with index maintenance, or full-file rebuild), each validated by re-opening with the oracle.
 
 ## Open items
-- Confirm DataMatrix 8x18 output from ZXing.Net is byte-identical/scan-compatible with pylibdmtx output.
-- VistaDB 3 is a commercial component: repo is private; keep it that way while the DLL is checked in.
-- macOS signing/notarization (unsigned builds need right-click > Open / `xattr -d com.apple.quarantine`).
-- Decide whether to keep DLL-based inventory access or ship the native reader for v1.
+- DataMatrix 8x18 output parity with pylibdmtx.
+- VistaDB write strategy (in-place vs rebuild) after format mapping.
+- macOS signing/notarization.
+- Repo stays private while `input/` holds the proprietary DLLs.
