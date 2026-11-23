@@ -1,0 +1,16 @@
+[package]
+name = "labels"
+description = "SLS12 barcode label sheet PDF generation (replaces SLS12_TitleBarcodes.V6_2.py)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+datamatrix = "0.3"
+pdf-writer = "0.12"
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+
+[dev-dependencies]
+serde_json = "1"
