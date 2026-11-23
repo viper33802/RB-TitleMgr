@@ -1,29 +1,77 @@
-import { AgGridReact } from "ag-grid-react";
-import { AllCommunityModule, ModuleRegistry, type ColDef } from "ag-grid-community";
-import { useState } from "react";
+import { AllCommunityModule, ModuleRegistry } from "ag-grid-community";
+import { useCallback, useEffect, useState } from "react";
+import { api, type Status } from "./api";
+import Inventory from "./views/Inventory";
+import SettingsView from "./views/Settings";
+import Tables from "./views/Tables";
+import Titles from "./views/Titles";
 import "./App.css";
 
 ModuleRegistry.registerModules([AllCommunityModule]);
 
-type Row = { key: number; longName: string; productType: string };
-
-// Placeholder rows until the vistadb3 reader is wired in.
-const sample: Row[] = [
-  { key: 1000, longName: "Doctor Strange", productType: "DVD" },
-];
+const TABS = ["Titles", "Inventory", "Tables", "Settings"] as const;
+type Tab = (typeof TABS)[number];
 
 export default function App() {
-  const [cols] = useState<ColDef<Row>[]>([
-    { field: "key", headerName: "Key", width: 110 },
-    { field: "longName", headerName: "Title", flex: 1 },
-    { field: "productType", headerName: "Type", width: 140 },
-  ]);
+  const [tab, setTab] = useState<Tab>("Titles");
+  const [status, setStatus] = useState<Status | null>(null);
+  const [inventoryJump, setInventoryJump] = useState<number | null>(null);
+
+  const refresh = useCallback(() => api.status().then(setStatus).catch(console.error), []);
+  useEffect(() => {
+    refresh();
+  }, [refresh]);
+
+  useEffect(() => {
+    if (status && !status.profileOpen && !status.inventoryOpen) setTab("Settings");
+  }, [status]);
+
   return (
     <div className="app">
-      <header>RB TitleManager</header>
+      <header>
+        <span className="brand">RB TitleManager</span>
+        <nav>
+          {TABS.map((t) => (
+            <button key={t} className={t === tab ? "active" : ""} onClick={() => setTab(t)}>
+              {t}
+            </button>
+          ))}
+        </nav>
+        <span className="readonly">read-only</span>
+      </header>
       <main>
-        <AgGridReact<Row> rowData={sample} columnDefs={cols} />
+        {tab === "Titles" && (
+          <Titles
+            enabled={!!status?.profileOpen}
+            inventoryOpen={!!status?.inventoryOpen}
+          />
+        )}
+        {tab === "Inventory" && (
+          <Inventory enabled={!!status?.inventoryOpen} total={status?.inventoryRecords ?? 0} jump={inventoryJump} onJumped={() => setInventoryJump(null)} />
+        )}
+        {tab === "Tables" && <Tables enabled={!!status?.profileOpen} tables={status?.tables ?? []} />}
+        {tab === "Settings" && <SettingsView onSaved={setStatus} />}
       </main>
+      <footer>
+        {status ? (
+          <>
+            <span>profile.data: {status.profileOpen ? `${status.tables.length} tables` : "not open"}</span>
+            <span>
+              inventory.data:{" "}
+              {status.inventoryOpen
+                ? `${status.inventoryRecords.toLocaleString()} records (${status.inventoryOrigin} ${status.inventoryCreated})`
+                : "not open"}
+            </span>
+            {status.errors.map((e) => (
+              <span key={e} className="error">
+                {e}
+              </span>
+            ))}
+          </>
+        ) : (
+          <span>loading...</span>
+        )}
+      </footer>
     </div>
   );
 }
