@@ -27,3 +27,9 @@ dotnet tools/vistadb-oracle/bin/Release/net8.0/oracle.dll dump input/profile.dat
 VISTADB_SAMPLE=input/profile.data VISTADB_DUMP=work/oracle-dump cargo test -p vistadb3 --release -- --nocapture
 ```
 `oracle.dll exp2 <file>` builds a small DB exercising node splits, out-of-line NText, Image/TinyInt/Int and NULLs.
+
+## Other sample-based tests
+```
+PLC_SAMPLE=input/inventory.data cargo test -p plc-archive --release -- --nocapture
+RBRECORD_DUMP=work/oracle-dump  cargo test -p rbrecord   --release -- --nocapture
+```

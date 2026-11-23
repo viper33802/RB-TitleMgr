@@ -1,0 +1,17 @@
+[package]
+name = "rbrecord"
+description = "Parser/serializer for Redbox record text (Lua table literals stored in profile.data Value columns)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+thiserror = "2"
+serde = { version = "1", features = ["derive"], optional = true }
+
+[features]
+serde = ["dep:serde"]
+
+[dev-dependencies]
+serde_json = "1"

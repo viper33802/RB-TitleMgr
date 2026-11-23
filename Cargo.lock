@@ -2738,6 +2738,11 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 [[package]]
 name = "plc-archive"
 version = "0.1.0"
+dependencies = [
+ "memmap2",
+ "tempfile",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "plist"
@@ -2924,6 +2929,15 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-opener",
  "vistadb3",
+]
+
+[[package]]
+name = "rbrecord"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
