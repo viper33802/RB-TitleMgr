@@ -1,0 +1,4 @@
+* text=auto
+# legacy PS Studio export is UTF-16LE/CRLF - keep byte-exact
+input/*.ps1 -text diff
+*.dll binary

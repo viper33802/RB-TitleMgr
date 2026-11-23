@@ -1,0 +1,26 @@
+# bulky or regenerated
+.DS_Store
+STOP
+__pycache__/
+database/backups/
+evidence/capture/
+evidence/decompiled/
+evidence/rea/
+extracted/
+inventory/manifest-*.jsonl
+work/
+
+# live/sample Redbox data files (300-500 MB each; GitHub hard limit is 100 MB)
+*.data
+*.data.working
+*.data.backup
+input/*.data
+
+# .NET build output
+bin/
+obj/
+publish/
+artifacts/
+*.user
+.vs/
+.idea/
