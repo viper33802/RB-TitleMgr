@@ -20,3 +20,10 @@ dotnet bin/Release/net8.0/oracle.dll dump   ../../input/profile.data ../../work/
 dotnet bin/Release/net8.0/oracle.dll exp1   ../../work/exp/t.vdb3
 ```
 Requires .NET 8 runtime + .NET 10 SDK. `nuget.config` clears package sources (no packages needed).
+
+## Differential test for crates/vistadb3
+```
+dotnet tools/vistadb-oracle/bin/Release/net8.0/oracle.dll dump input/profile.data work/oracle-dump
+VISTADB_SAMPLE=input/profile.data VISTADB_DUMP=work/oracle-dump cargo test -p vistadb3 --release -- --nocapture
+```
+`oracle.dll exp2 <file>` builds a small DB exercising node splits, out-of-line NText, Image/TinyInt/Int and NULLs.
