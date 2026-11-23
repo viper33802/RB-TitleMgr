@@ -1,0 +1,5 @@
+html, body, #root { height: 100%; margin: 0; }
+body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 14px; }
+.app { display: flex; flex-direction: column; height: 100%; }
+.app header { padding: 8px 12px; border-bottom: 1px solid #ccc; font-weight: 600; }
+.app main { flex: 1; min-height: 0; padding: 8px; }

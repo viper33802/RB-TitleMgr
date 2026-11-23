@@ -31,3 +31,6 @@ dist/
 .idea/
 .vscode/*
 !.vscode/extensions.json
+dist-ssr/
+*.local
+*.log
