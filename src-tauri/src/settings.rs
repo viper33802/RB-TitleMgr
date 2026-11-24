@@ -50,10 +50,28 @@ impl Default for LabelSettings {
     }
 }
 
+/// Automatic snapshots of the data-file pair (see docs/backups.md).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct BackupSettings {
+    pub enabled: bool,
+    /// Snapshots to keep, baseline included (0 = no count limit).
+    pub keep: u32,
+    /// Size limit for the backups folder in GB (0 = no size limit).
+    pub max_gb: f64,
+}
+
+impl Default for BackupSettings {
+    fn default() -> Self {
+        BackupSettings { enabled: true, keep: 50, max_gb: 2.0 }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     pub labels: LabelSettings,
+    pub backups: BackupSettings,
     /// profile.data (VistaDB 3.5) - legacy `DBfile`
     pub profile_path: String,
     /// inventory.data (ProductLookupCatalog) - legacy `InvDataPath`

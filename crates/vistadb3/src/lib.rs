@@ -12,9 +12,11 @@
 //! ```
 
 mod codec;
+pub mod journal;
 mod node;
 mod write;
 
+pub use journal::{apply_journaled, recover};
 pub use write::{apply, key_cmp, Changes, WriteTx};
 
 use std::{fs::File, path::Path};
@@ -42,6 +44,8 @@ pub enum Error {
     Duplicate(String),
     #[error("key {0} not found")]
     NotFound(String),
+    #[error("{0}")]
+    Journal(String),
 }
 pub type Result<T> = std::result::Result<T, Error>;
 

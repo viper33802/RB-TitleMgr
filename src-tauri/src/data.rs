@@ -79,6 +79,12 @@ pub fn open_from_settings(st: &mut AppState, s: &Settings) {
     st.inv = None;
     st.title_names.clear();
     if !s.profile_path.is_empty() {
+        // roll back a change that was interrupted by a crash or power loss
+        match vistadb3::recover(&s.profile_path) {
+            Ok(true) => st.errors.push("profile.data: an interrupted change was rolled back".into()),
+            Ok(false) => {}
+            Err(e) => st.errors.push(format!("profile.data recovery: {e}")),
+        }
         match Database::open(&s.profile_path) {
             Ok(db) => {
                 st.title_names = records(&db, "ProductCatalog")

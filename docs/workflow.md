@@ -20,7 +20,7 @@ copy the DB files back to the kiosk (outside the app)
 ```
 
 ## Consequences for the app
-- **No live-file contention**: the app edits copies, so "working copy" vs live-edit is moot. Edits are written to the selected files directly, with an automatic backup of each file taken once per session before its first write, plus a session log of what was added.
+- **No live-file contention**: the app edits copies, so "working copy" vs live-edit is moot. Edits are written to the selected files directly. A backup snapshot of both files is taken automatically before the first write of each session (and at Finish), each write step is crash-safe, and the session keeps a log of what was added. Details: `docs/backups.md`.
 - **Writes needed**: profile.data (ProductCatalog insert/update, ProductGroup insert/update, TitleRollupXREF insert, Cache image insert) -> requires the VistaDB writer. inventory.data (barcode insert) -> `plc-archive` already supports sorted insert.
 - **Internet** is needed only on the TMDB/IGDB branch; the rest works offline.
 - One screen drives the loop (planned **Add discs** view): search -> resolve title -> barcode -> position -> next disc, with the sheet always visible. The existing Titles/Labels/Inventory tabs remain for browsing; DB browsers move to Tools later.

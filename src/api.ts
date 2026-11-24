@@ -32,8 +32,22 @@ export type Layout = {
 export type LabelSettings = { layout: Layout; formats: MediaFormat[]; typeFormats: Record<string, number>; barcodeStart: string };
 export type Label = { position: number; barcode: string; formatId: number; title: string };
 
+export type BackupSettings = { enabled: boolean; keep: number; maxGb: number };
+export type Snapshot = {
+  id: string;
+  created: string;
+  kind: "before" | "after" | "manual" | "pre-restore" | string;
+  note: string;
+  meta: Record<string, string>;
+  files: { name: string; source: string; size: number; sha256: string; chunks: number }[];
+  addedBytes: number;
+};
+export type BackupStatus = { settings: BackupSettings; folder: string; sizeBytes: number; snapshots: Snapshot[]; baselineId: string | null };
+export type VerifyReport = { snapshots: number; blocks: number; badBlocks: number; badSnapshots: string[]; fullCopyOk: boolean | null };
+
 export type Settings = {
   labels: LabelSettings;
+  backups: BackupSettings;
   profilePath: string;
   inventoryPath: string;
   exportFolder: string;
@@ -97,6 +111,17 @@ export const api = {
   labelModules: (barcode: string) => invoke<boolean[][] | null>("label_modules", { barcode }),
   titleCode: (title: string) => invoke<string>("title_code", { title }),
   nextFreeBarcode: (start: string) => invoke<string>("next_free_barcode", { start }),
+  backupsStatus: () => invoke<BackupStatus>("backups_status"),
+  backupsSaveSettings: (backups: BackupSettings) => invoke<BackupStatus>("backups_save_settings", { backups }),
+  backupNow: () => invoke<Snapshot>("backup_now"),
+  backupRestore: (id: string) => invoke<void>("backup_restore", { id }),
+  backupDelete: (id: string) => invoke<BackupStatus>("backup_delete", { id }),
+  backupVerify: () => invoke<VerifyReport>("backup_verify"),
+  backupOpenFolder: () => invoke<void>("backup_open_folder"),
 };
+
+export const fmtBytes = (n: number) =>
+  n === 0 ? "0 KB" :
+  n >= 1e9 ? `${(n / 1e9).toFixed(2)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`;
 
 export const rgbCss = (rgb: [number, number, number]) => `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;

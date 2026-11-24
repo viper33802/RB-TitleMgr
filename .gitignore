@@ -17,6 +17,9 @@ work/
 *.data.backup
 input/*.data
 
+# legacy app + third-party DLLs: local reference only, never in the repo
+input/
+
 # Rust / Tauri
 target/
 src-tauri/gen/

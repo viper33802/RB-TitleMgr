@@ -11,7 +11,7 @@
 - Opens and updates two **external** Redbox data files chosen in settings (they are not part of the app):
   - `profile.data` - VistaDB 3.5 database. Tables: ProductCatalog, ProductGroup, ProductType, Genres, ProductFamily, ProductRating, Cache. `Value` columns hold Redbox's `{ key = value , ... }` record text. Full CRUD.
   - `inventory.data` - Redbox ProductLookupCatalog archive: header + fixed 18-byte records (Barcode, TitleId, Code, TotalRentalCount) sorted by barcode; binary search, find, write.
-- Working-copy / backup / replace-live workflow for those files.
+- Working-copy / backup / replace-live workflow for those files (replaced by automatic snapshots + journaled writes, see `docs/backups.md`).
 - Metadata lookups: TMDB (bearer token), IGDB (Twitch OAuth client credentials).
 - Settings JSON: data paths, export folder, TMDB/IGDB credentials.
 - Labels: shells out to `SLS12_TitleBarcodes.V6_2.py` (pylibdmtx 8x18 DataMatrix, Pillow, fpdf, PyPDF2) -> 4x5 label-sheet PDF, color-coded by format.

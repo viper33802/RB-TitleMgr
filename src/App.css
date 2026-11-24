@@ -90,3 +90,10 @@ table.edit input[type="number"] { width: 64px; }
 .chip { padding: 1px 7px; font-size: 12px; border-radius: 10px; font-variant-numeric: tabular-nums; }
 .chip.on { border-color: var(--accent); color: var(--accent); }
 .barcodes p { margin: 4px 0; }
+.backups .check { display: flex; align-items: center; gap: 6px; margin: 6px 0; }
+.backups .retention input { flex: 0 0 64px; width: 64px; }
+.backups .retention label { width: auto; }
+.backups-list td.actions { text-align: right; white-space: nowrap; }
+.backups-list td.actions button { margin-left: 4px; }
+.tag { margin-left: 6px; padding: 0 5px; border-radius: 3px; font-size: 11px; background: var(--border); color: var(--muted); }
+.link { color: var(--accent, #c8102e); text-decoration: none; } .link:hover { text-decoration: underline; }

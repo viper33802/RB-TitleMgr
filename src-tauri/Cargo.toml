@@ -27,6 +27,7 @@ vistadb3 = { path = "../crates/vistadb3" }
 plc-archive = { path = "../crates/plc-archive" }
 rbrecord = { path = "../crates/rbrecord" }
 labels = { path = "../crates/labels" }
+snapstore = { path = "../crates/snapstore" }
 tauri-plugin-dialog = "2"
 base64 = "0.22"
 chrono = "0.4"

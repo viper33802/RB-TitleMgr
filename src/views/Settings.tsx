@@ -1,6 +1,7 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { useEffect, useState } from "react";
 import { api, type Settings, type Status } from "../api";
+import BackupsPanel from "../components/BackupsPanel";
 
 const EMPTY = { profilePath: "", inventoryPath: "", exportFolder: "", tmdbToken: "", igdbClientId: "", igdbClientSecret: "" } as Settings;
 
@@ -23,7 +24,7 @@ export default function SettingsView({ onSaved }: { onSaved: (s: Status) => void
   const save = async () => {
     try {
       const cur = await api.getSettings(); // label settings are edited on the Labels tab
-      const st = await api.saveSettings({ ...s, labels: cur.labels });
+      const st = await api.saveSettings({ ...s, labels: cur.labels, backups: cur.backups });
       onSaved(st);
       setMsg(st.errors.length ? st.errors.join("; ") : "Saved and opened.");
     } catch (e) {
@@ -31,7 +32,7 @@ export default function SettingsView({ onSaved }: { onSaved: (s: Status) => void
     }
   };
 
-  type TextKey = Exclude<keyof Settings, "labels">;
+  type TextKey = Exclude<keyof Settings, "labels" | "backups">;
   const field = (key: TextKey, label: string, browse?: () => void, secret = false) => (
     <div className="field" key={key}>
       <label>{label}</label>
@@ -43,10 +44,12 @@ export default function SettingsView({ onSaved }: { onSaved: (s: Status) => void
   return (
     <div className="pane settings">
       <h3>Data files</h3>
-      <p className="muted">The app opens these files read-only for now. Editing will work on .working copies, like the legacy app.</p>
+      <p className="muted">Select copies of the kiosk files. Changes are written to these files; copy both back to the kiosk together when done.</p>
       {field("profilePath", "profile.data", () => pickFile("profilePath", "Select profile.data"))}
       {field("inventoryPath", "inventory.data", () => pickFile("inventoryPath", "Select inventory.data"))}
       {field("exportFolder", "Label export folder", pickFolder)}
+      <h3>Backups</h3>
+      <BackupsPanel onRestored={onSaved} />
       <h3>Metadata services</h3>
       {field("tmdbToken", "TMDB bearer token", undefined, true)}
       {field("igdbClientId", "IGDB client ID")}

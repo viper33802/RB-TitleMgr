@@ -1,3 +1,4 @@
+mod backups_cmd;
 mod data;
 mod labels_cmd;
 mod settings;
@@ -12,6 +13,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(RwLock::new(data::AppState::default()))
+        .manage(backups_cmd::Backups::default())
         .setup(|app| {
             // open the data files remembered in settings
             let s = settings::load(app.handle());
@@ -40,6 +42,13 @@ pub fn run() {
             labels_cmd::label_modules,
             labels_cmd::title_code,
             labels_cmd::next_free_barcode,
+            backups_cmd::backups_status,
+            backups_cmd::backups_save_settings,
+            backups_cmd::backup_now,
+            backups_cmd::backup_restore,
+            backups_cmd::backup_delete,
+            backups_cmd::backup_verify,
+            backups_cmd::backup_open_folder,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
