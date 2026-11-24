@@ -68,7 +68,7 @@ copy the DB files back to the kiosk (outside the app)
 
 ### TitleRollupXREF (decided: write it)
 *Kiosk finding (`docs/kiosk-data-usage.md`): the kiosk's loader never reads this table and rebuilds the mapping from ProductGroup type 1, so these rows are for consistency with Redbox's exports only. ProductGroup membership is what matters.*
-New catalog entries also get a TitleRollupXREF row: Key = product_id, Value `{ product_id = <id> , product_group_id = <group> }` (same form as the existing 11,748 rows). Movies use their ProductGroup; adding a format to a group adds a row for the new id. **Games get no row**: in the sample none of the 1,196 game titles (family 2) has one, while 10,383 of 10,499 movie titles do. The 116 movie titles without a row (e.g. 312130, 312557-312559) look like legacy-app additions -> backfill tool under DB maintenance.
+New catalog entries also get a TitleRollupXREF row: Key = product_id, Value `{ product_id = <id> , product_group_id = <group> }` (same form as the existing 11,748 rows). Movies use their ProductGroup; adding a format to a group adds a row for the new id. **Games get no row**: in the sample none of the 1,196 game titles (family 2) has one, while 10,383 of 10,499 movie titles do. The 116 movie titles without a row (e.g. 312130, 312557-312559) look like legacy-app additions; no backfill (the kiosk never reads this table).
 
 ### Formats (decided)
 A new movie gets only the catalog entry for the disc's format (plus its ProductGroup). Other formats are added later via "add format to group" when such a disc shows up.
