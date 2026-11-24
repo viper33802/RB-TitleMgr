@@ -21,7 +21,7 @@ copy the DB files back to the kiosk (outside the app)
 
 ## Consequences for the app
 - **No live-file contention**: the app edits copies, so "working copy" vs live-edit is moot. Edits are written to the selected files directly, with an automatic backup of each file taken once per session before its first write, plus a session log of what was added.
-- **Writes needed**: profile.data (ProductCatalog insert/update, ProductGroup insert/update, Cache image insert) -> requires the VistaDB writer. inventory.data (barcode insert) -> `plc-archive` already supports sorted insert.
+- **Writes needed**: profile.data (ProductCatalog insert/update, ProductGroup insert/update, TitleRollupXREF insert, Cache image insert) -> requires the VistaDB writer. inventory.data (barcode insert) -> `plc-archive` already supports sorted insert.
 - **Internet** is needed only on the TMDB/IGDB branch; the rest works offline.
 - One screen drives the loop (planned **Add discs** view): search -> resolve title -> barcode -> position -> next disc, with the sheet always visible. The existing Titles/Labels/Inventory tabs remain for browsing; DB browsers move to Tools later.
 
@@ -66,16 +66,26 @@ copy the DB files back to the kiosk (outside the app)
 | dates | IGDB release date, same `yyyyMMddHHmmss` fields as movies |
 | image | IGDB cover, 262x370 JPEG into Cache |
 
+### TitleRollupXREF (decided: write it)
+New catalog entries also get a TitleRollupXREF row: Key = product_id, Value `{ product_id = <id> , product_group_id = <group> }` (same form as the existing 11,748 rows). Movies use their ProductGroup; adding a format to a group adds a row for the new id. **Games get no row**: in the sample none of the 1,196 game titles (family 2) has one, while 10,383 of 10,499 movie titles do. The 116 movie titles without a row (e.g. 312130, 312557-312559) look like legacy-app additions -> backfill tool under DB maintenance.
+
+### Formats (decided)
+A new movie gets only the catalog entry for the disc's format (plus its ProductGroup). Other formats are added later via "add format to group" when such a disc shows up.
+
+### Carousel / featured titles (legacy feature, keep)
+The kiosk's featured carousel is driven by genres: **1020 "Hit Movies"** and **1093 "Top 20 Movies"** (sample: 57 and 24 titles).
+- *In carousel* = any title of the group has genre 1020 or 1093.
+- *Add to carousel* (whole ProductGroup): for every product id in the group set `genres[1020] = true` and `sort_date` = today `yyyyMMdd000000`.
+- *Remove from carousel*: for every product id in the group remove genres 1020 and 1093 and restore `sort_date` = `release_date`.
+- Belongs with title editing (per title/group), not in the disc loop; candidate for Tools > DB maintenance too (e.g. clear the carousel).
+
 ### Other
-- "Carousel" (featured) = genre **1020** (also checks 1093); adding sets `sort_date` to today.
 - Legacy bugs to fix, not copy: format-suffix check used an undefined variable (DVD adds got a suffix); game `starring`/`directors` constants were passed as pre-formatted strings and re-quoted; type->format label map missed several types.
-- TitleRollupXREF (product_id -> product_group_id) is **not** written by the legacy app - see open questions.
+- TitleRollupXREF (product_id -> product_group_id) was **not** written by the legacy app - the rewrite writes it (see above).
 
 ## Barcodes (inventory.data)
-- Existing barcodes for the title are offered first (status and rental count shown).
+- **Suitable existing barcode (decided):** status **Known** only (never WrongTitle, Damaged, Thinned, PR1, PR2, Fraud, Rebalancing, Redeployment), **lowest rental count first**, and not already on the current sheet or used earlier in the session. Suitable ones are offered first, best pick preselected; unsuitable ones are shown greyed with their status for reference.
 - New barcode: next free from the configured start (legacy 200000000), skipping barcodes already on the sheet; record = (barcode, TitleId, Known, 0 rentals).
 
 ## Open questions
-1. What makes an existing barcode **suitable**? Candidates: status Known only (exclude WrongTitle / Damaged / Thinned / PR1 / PR2 / Fraud / Rebalancing / Redeployment), not already on the current sheet, not used earlier in this session.
-2. Should new titles also get a **TitleRollupXREF** row (product_id -> product_group_id)? The kiosk data has 11,748 of them; the legacy app never added any.
-3. New movie: offer only the disc's format (one catalog entry) as legacy did, or create DVD/Blu-ray/4K together?
+None at the moment.
