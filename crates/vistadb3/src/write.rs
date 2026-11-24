@@ -81,17 +81,46 @@ struct Tree {
     keyed: bool,
 }
 
-/// A write transaction over an open [`Database`]. Nothing touches the file until
-/// [`WriteTx::finish`] + [`apply`].
+/// The engine's in-memory free-cluster list (`aP.ah`, a .NET `Dictionary<ulong, block>`):
+/// freed extent blocks are reused only by a request for exactly the same page count, scanning
+/// in dictionary order (insertion order, with removed slots reused by later adds). It is not
+/// persisted, so blocks still free when the session ends are simply orphaned.
+#[derive(Default)]
+struct FreeList {
+    slots: Vec<Option<(u64, usize)>>,
+    free_slots: Vec<usize>,
+}
+
+impl FreeList {
+    fn add(&mut self, off: u64, pages: usize) {
+        if self.slots.iter().flatten().any(|(o, _)| *o == off) {
+            return;
+        }
+        match self.free_slots.pop() {
+            Some(i) => self.slots[i] = Some((off, pages)),
+            None => self.slots.push(Some((off, pages))),
+        }
+    }
+    fn take(&mut self, pages: usize) -> Option<u64> {
+        let i = self.slots.iter().position(|s| matches!(s, Some((_, n)) if *n == pages))?;
+        let (off, _) = self.slots[i].take()?;
+        self.free_slots.push(i);
+        Some(off)
+    }
+}
+
+/// A write transaction over an open [`Database`] (one engine "session"). Nothing touches the
+/// file until [`WriteTx::finish`] + [`apply`].
 pub struct WriteTx<'a> {
     db: &'a Database,
     pages: BTreeMap<u64, Vec<u8>>,
     end: u64,
+    free: FreeList,
 }
 
 impl Database {
     pub fn begin_write(&self) -> WriteTx<'_> {
-        WriteTx { db: self, pages: BTreeMap::new(), end: self.map.len() as u64 }
+        WriteTx { db: self, pages: BTreeMap::new(), end: self.map.len() as u64, free: FreeList::default() }
     }
 }
 
@@ -327,7 +356,8 @@ impl<'a> WriteTx<'a> {
         })
     }
 
-    /// Extended value: inline if <= page/4, else written to freshly appended extent pages.
+    /// Extended value: inline if <= page/4, else written to extents. Each extent of X pages comes
+    /// from the free list (exact size) or is appended; only the pages actually used are written.
     fn store_ext(&mut self, bytes: &[u8], image: bool) -> Ext {
         let p = self.page_size();
         let blob_type = image.then_some(0);
@@ -337,17 +367,47 @@ impl<'a> WriteTx<'a> {
         let pages = bytes.len().div_ceil(p);
         let per = pages / 4 + 1;
         let extents = pages.div_ceil(per);
-        let start = self.alloc(pages);
-        for (i, chunk) in bytes.chunks(p).enumerate() {
-            let mut page = vec![0u8; p];
-            page[..chunk.len()].copy_from_slice(chunk);
-            self.pages.insert(start + (i * p) as u64, page);
-        }
         let mut inline = Vec::with_capacity(extents * 8);
-        for j in 0..extents {
-            inline.extend_from_slice(&(start + (j * per * p) as u64).to_le_bytes());
+        let mut chunks = bytes.chunks(p);
+        let mut remaining = pages;
+        for _ in 0..extents {
+            let used = remaining.min(per);
+            let start = match self.free.take(per) {
+                Some(off) => off,
+                None => self.alloc(used),
+            };
+            for k in 0..used {
+                let mut page = vec![0u8; p];
+                if let Some(c) = chunks.next() {
+                    page[..c.len()].copy_from_slice(c);
+                }
+                self.pages.insert(start + (k * p) as u64, page);
+            }
+            remaining -= used;
+            inline.extend_from_slice(&start.to_le_bytes());
         }
         Ext { inline, total: bytes.len() as u32, pad: 0, is_inline: false, packed: 0, per_extent: per as u16, extents: extents as u16, blob_type }
+    }
+
+    /// Release an out-of-line value's extents to the free list (`kl.Q`: per extent, the pages
+    /// actually used).
+    fn free_ext(&mut self, e: &Ext) {
+        if e.is_inline || e.total == 0 {
+            return;
+        }
+        let p = self.page_size() as i64;
+        let per = e.per_extent as i64;
+        let mut num = e.total as i64;
+        for j in 0..e.extents as usize {
+            num -= per * p;
+            let mut used = per;
+            if num < 0 {
+                num = -num;
+                used -= num / p;
+            }
+            let off = u64::from_le_bytes(e.inline[j * 8..j * 8 + 8].try_into().unwrap());
+            self.free.add(off, used as usize);
+        }
     }
 
     // ------------------------------------------------------------------ public API
@@ -389,17 +449,8 @@ impl<'a> WriteTx<'a> {
             cols.push(s);
         }
 
-        // data tree
-        let data_tree = Tree {
-            leaf_specs: t.columns.iter().map(col_spec).collect(),
-            inner_specs: Vec::new(),
-            policy: SplitPolicy::Data,
-            keyed: false,
-        };
-        let row = EntryData { row_id, child: None, version: 0, bitmap, cols: cols.clone() };
-        self.tree_insert(&data_tree, t.root, row)?;
-
-        // indexes
+        // indexes first: when an insert splits both an index leaf and the data leaf, the engine
+        // (which splits while flushing at commit) allocates the index page first (oracle e12)
         for ix in &t.indexes {
             let (ci, kc) = t
                 .columns
@@ -413,12 +464,64 @@ impl<'a> WriteTx<'a> {
             self.tree_insert(&tree, ix.root, e)?;
         }
 
+        // data tree
+        let data_tree = Tree {
+            leaf_specs: t.columns.iter().map(col_spec).collect(),
+            inner_specs: Vec::new(),
+            policy: SplitPolicy::Data,
+            keyed: false,
+        };
+        let row = EntryData { row_id, child: None, version: 0, bitmap, cols: cols.clone() };
+        self.tree_insert(&data_tree, t.root, row)?;
         // rowset header: count + last row id (raw ints in the first header row)
         let mut hp = self.page(t.header_offset)?;
         hp[count_at..count_at + 4].copy_from_slice(&(count + 1).to_le_bytes());
         hp[last_at..last_at + 4].copy_from_slice(&row_id.to_le_bytes());
         self.pages.insert(t.header_offset, hp);
         Ok(row_id)
+    }
+
+    /// Update columns of the row with primary key `key`. Key columns cannot change. Out-of-line
+    /// values are re-stored the way the engine does it (old extents freed, then reallocated).
+    pub fn update(&mut self, table: &str, key: &str, values: &[(&str, Value)]) -> Result<()> {
+        let t = self.db.table(table).ok_or(Error::Corrupt("no such table"))?.clone();
+        let row_id = self.find_key(&t, key)?.ok_or_else(|| Error::NotFound(key.to_string()))?;
+        let tree = Tree { leaf_specs: t.columns.iter().map(col_spec).collect(), inner_specs: Vec::new(), policy: SplitPolicy::Data, keyed: false };
+        // descend by row id
+        let mut path: Vec<(u64, usize)> = Vec::new();
+        let mut off = t.root;
+        let mut leaf = loop {
+            let n = self.load(&tree, off)?;
+            if n.is_leaf() {
+                break n;
+            }
+            let idx = n.entries.iter().rposition(|e| e.row_id <= row_id).unwrap_or(0);
+            path.push((off, idx));
+            off = n.entries[idx].child.ok_or(Error::Corrupt("interior entry without child"))?;
+        };
+        let pos = leaf.entries.iter().position(|e| e.row_id == row_id).ok_or(Error::Corrupt("row not in data tree"))?;
+        for (name, v) in values {
+            let (ci, c) = t.columns.iter().enumerate().find(|(_, c)| c.name.eq_ignore_ascii_case(name)).ok_or(Error::Corrupt("no such column"))?;
+            if ci == 0 || t.indexes.iter().any(|ix| ix.key_expression.trim().eq_ignore_ascii_case(&c.name)) {
+                return Err(Error::Corrupt("key columns cannot be updated"));
+            }
+            if matches!(v, Value::Null) && !c.allow_null {
+                return Err(Error::Corrupt("NULL in a NOT NULL column"));
+            }
+            if let Stored::Ext(old) = &leaf.entries[pos].cols[ci] {
+                let old = old.clone();
+                self.free_ext(&old);
+            }
+            let s = self.store_value(c, v)?;
+            let e = &mut leaf.entries[pos];
+            if matches!(s, Stored::Null) {
+                e.bitmap[ci / 8] |= 1 << (ci % 8);
+            } else {
+                e.bitmap[ci / 8] &= !(1 << (ci % 8));
+            }
+            e.cols[ci] = s;
+        }
+        self.flush(&tree, leaf, &path)
     }
 
     /// Byte offsets of the row-count and last-row-id ints in a rowset header page.

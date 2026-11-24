@@ -1,0 +1,1 @@
+[{"op": "update", "table": "ProductGroup", "key": "1070", "values": {"Value": "{ product_group_id = 1070 , product_group_name = \"Columbus Circle\" , product_group_type_id = 1 , product_id_list = { 5461 , 405461 } }"}}]

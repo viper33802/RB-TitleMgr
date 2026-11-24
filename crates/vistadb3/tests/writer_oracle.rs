@@ -1,4 +1,4 @@
-//! Replays oracle experiments through the Rust writer and compares with the files the original
+//! Replays oracle experiments (inserts and updates) through the Rust writer and compares with the files the original
 //! engine produced. VISTADB_SAMPLE=<profile.data>, VISTADB_EXPDIR=<dir with eN_*.json + eN_*.data>.
 //! Node pages are compared on header + used entry area (the gap holds stale bytes the engine
 //! never clears); every other page must be identical; file lengths must match.
@@ -40,17 +40,34 @@ fn inserts_match_original_engine() {
     };
     let tmp = std::env::temp_dir().join("vistadb3_writer_test.data");
     let mut failed = false;
-    for exp in ["e1_catalog_insert", "e2_rollup_insert", "e4_cache_insert", "e6_rollup_80", "e7_catalog_60", "e8_img_then_catalog"] {
+    for exp in [
+        "e1_catalog_insert",
+        "e2_rollup_insert",
+        "e3_catalog_update",
+        "e4_cache_insert",
+        "e6_rollup_80",
+        "e7_catalog_60",
+        "e8_img_then_catalog",
+        "e9_group_update",
+        "e10_catalog_grow",
+        "e11_catalog_shrink",
+        "e12_rollup_1500",
+        // on a small fresh database (oracle `exp2` -> small_base.vdb3): root splits, small-file extents
+        "e13_root_split",
+        "e14_small_ext",
+    ] {
         let ops: Vec<J> = serde_json::from_str(&std::fs::read_to_string(format!("{dir}/{exp}.json")).unwrap()).unwrap();
-        std::fs::copy(&sample, &tmp).unwrap();
+        let base = if exp.starts_with("e13") || exp.starts_with("e14") { format!("{dir}/small_base.vdb3") } else { sample.clone() };
+        std::fs::copy(&base, &tmp).unwrap();
         let changes = {
             let db = Database::open(&tmp).unwrap();
             let mut tx = db.begin_write();
             for op in &ops {
-                assert_eq!(op["op"], "insert");
                 let table = op["table"].as_str().unwrap();
+                let key = op["key"].as_str().unwrap();
                 let keycol = db.table(table).unwrap().columns[0].name.clone();
-                let mut vals: Vec<(String, Value)> = vec![(keycol, Value::Text(op["key"].as_str().unwrap().into()))];
+                let insert = op["op"] == "insert";
+                let mut vals: Vec<(String, Value)> = if insert { vec![(keycol, Value::Text(key.into()))] } else { Vec::new() };
                 for (k, v) in op["values"].as_object().unwrap() {
                     let v = match v {
                         J::String(s) => Value::Text(s.clone()),
@@ -61,7 +78,12 @@ fn inserts_match_original_engine() {
                     vals.push((k.clone(), v));
                 }
                 let refs: Vec<(&str, Value)> = vals.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
-                tx.insert(table, &refs).unwrap_or_else(|e| panic!("{exp}: insert {}: {e}", op["key"]));
+                if insert {
+                    tx.insert(table, &refs).unwrap_or_else(|e| panic!("{exp}: insert {key}: {e}"));
+                } else {
+                    assert_eq!(op["op"], "update");
+                    tx.update(table, key, &refs).unwrap_or_else(|e| panic!("{exp}: update {key}: {e}"));
+                }
             }
             tx.finish()
         };

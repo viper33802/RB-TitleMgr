@@ -39,9 +39,14 @@ RBRECORD_DUMP=work/oracle-dump  cargo test -p rbrecord   --release -- --nocaptur
 The op lists used for the writer tests are in `tools/vistadb-oracle/experiments/`.
 ```
 mkdir -p work/exp
-for e in e1_catalog_insert e2_rollup_insert e4_cache_insert e6_rollup_80 e7_catalog_60 e8_img_then_catalog; do
-  cp input/profile.data work/exp/$e.data
-  dotnet tools/vistadb-oracle/bin/Release/net8.0/oracle.dll ops work/exp/$e.data tools/vistadb-oracle/experiments/$e.json
+O=tools/vistadb-oracle/bin/Release/net8.0/oracle.dll
+for e in e1_catalog_insert e2_rollup_insert e3_catalog_update e4_cache_insert e6_rollup_80 e7_catalog_60 \
+         e8_img_then_catalog e9_group_update e10_catalog_grow e11_catalog_shrink e12_rollup_1500; do
+  cp input/profile.data work/exp/$e.data && dotnet $O ops work/exp/$e.data tools/vistadb-oracle/experiments/$e.json
+done
+dotnet $O exp2 work/exp/small_base.vdb3
+for e in e13_root_split e14_small_ext; do
+  cp work/exp/small_base.vdb3 work/exp/$e.data && dotnet $O ops work/exp/$e.data tools/vistadb-oracle/experiments/$e.json
 done
 cp tools/vistadb-oracle/experiments/*.json work/exp/
 VISTADB_SAMPLE=input/profile.data VISTADB_EXPDIR=work/exp cargo test -p vistadb3 --release --test writer_oracle -- --nocapture

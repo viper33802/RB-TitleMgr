@@ -11,7 +11,7 @@
 The app runs on a separate device against copies of the kiosk files (see `docs/workflow.md`), so there is no live-file contention. Writes go to the selected files with an automatic per-session backup. (Findings kept for reference: `Archive.Open` holds `inventory.data` with `FileShare.Read`, `MemoryArchive.Open` loads it into RAM; VistaDB's open mode comes from the kiosk connection string.)
 
 ## Next (ordered for the primary workflow in docs/workflow.md)
-1. **VistaDB writer** - inserts/updates for ProductCatalog, ProductGroup, TitleRollupXREF and Cache (image blobs -> extent pages); open questions in `docs/vistadb3-format.md`; every write validated by re-opening with the original DLL.
+1. ~~VistaDB writer~~ - **done**: inserts + updates byte-identical to the engine (`crates/vistadb3`, `tests/writer_oracle.rs`). Remaining: per-session file backup + wiring into the app.
 2. **inventory.data writes in the app** - new barcode records via `plc-archive` insert; per-session backup.
 3. **Add discs view** - the search -> resolve title (existing / add format / TMDB / IGDB) -> barcode -> sheet position loop, implementing the rules in `docs/workflow.md`.
 4. **TMDB / IGDB clients** - search + detail fetch, poster resize to 262x370 JPEG.

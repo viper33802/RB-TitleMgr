@@ -40,6 +40,8 @@ pub enum Error {
     UnsupportedType(u8),
     #[error("duplicate key {0}")]
     Duplicate(String),
+    #[error("key {0} not found")]
+    NotFound(String),
 }
 pub type Result<T> = std::result::Result<T, Error>;
 
