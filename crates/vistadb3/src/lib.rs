@@ -13,14 +13,20 @@
 
 mod codec;
 mod node;
+mod write;
+
+pub use write::{apply, key_cmp, Changes, WriteTx};
 
 use std::{fs::File, path::Path};
 
 use codec::{read_bigint, read_int, read_string, u16_at, u32_at, u64_at, TextEncoding};
 use memmap2::Mmap;
-use node::{Entry, Node};
+use node::{Entry, Node, decode_stored, encode_node};
 
 pub use node::NONE;
+
+/// (nodes checked, mismatching (tree, page offset), pages with stale bytes in the gap)
+pub type ReencodeReport = (usize, Vec<(String, u64)>, usize);
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -32,6 +38,8 @@ pub enum Error {
     Corrupt(&'static str),
     #[error("unsupported column type {0}")]
     UnsupportedType(u8),
+    #[error("duplicate key {0}")]
+    Duplicate(String),
 }
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -142,7 +150,7 @@ pub struct Row {
 }
 
 /// Column decoder spec used internally (also for system header rows).
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct ColSpec {
     ty: ColumnType,
     max_len: u16,
@@ -258,6 +266,54 @@ impl Database {
             leaf = node.right;
         }
         Ok(None)
+    }
+
+    /// Dev check: decode every node page of every tree to stored form, re-encode it and compare
+    /// with the file. Returns (nodes checked, mismatching page offsets, pages with non-zero gap).
+    #[doc(hidden)]
+    pub fn verify_reencode(&self) -> Result<ReencodeReport> {
+        // (name, root, leaf column specs, interior column specs)
+        let mut trees: Vec<(String, u64, Vec<ColSpec>, Vec<ColSpec>)> = Vec::new();
+        let hdr = self.header_row(0, &ROWSET_HDR)?;
+        // catalog: clustered on (typeId, foreignReference, name); interiors carry those 3 columns
+        trees.push(("<catalog>".into(), int(&hdr.1[9])? as u64, CATALOG.to_vec(), CATALOG[..3].to_vec()));
+        for t in &self.tables {
+            // data trees are keyed by row id: interior entries carry no columns
+            trees.push((t.name.clone(), t.root, t.columns.iter().map(col_spec).collect(), Vec::new()));
+            for ix in &t.indexes {
+                let key = t.column(ix.key_expression.trim()).ok_or(Error::Corrupt("index key column"))?;
+                trees.push((format!("{}.{}", t.name, ix.name), ix.root, vec![col_spec(key)], vec![col_spec(key)]));
+            }
+        }
+        let (mut checked, mut bad, mut gaps) = (0, Vec::new(), 0);
+        for (name, root, leaf_specs, inner_specs) in trees {
+            let mut stack = vec![root];
+            while let Some(off) = stack.pop() {
+                let page = self.page(off)?;
+                let node = self.node(off)?;
+                let specs = if node.is_leaf() { &leaf_specs } else { &inner_specs };
+                let mut stored = Vec::with_capacity(node.count);
+                for (ei, e) in node.entries()?.into_iter().enumerate() {
+                    let d = decode_stored(page, &e, specs, stored.last()).inspect_err(|err| {
+                        eprintln!("decode failed: tree {name} page {} entry {ei} leaf={} rid={} clen={} bitmap={:?}: {err}", off / self.page_size as u64, node.is_leaf(), e.row_id, e.cols_len, e.null_bitmap);
+                    })?;
+                    if !node.is_leaf() {
+                        stack.push(d.child.ok_or(Error::Corrupt("interior without child"))?);
+                    }
+                    stored.push(d);
+                }
+                let re = encode_node(self.page_size, &node.header()?, &stored, specs).ok_or(Error::Corrupt("re-encoded node overflows"))?;
+                let n = self.page_size - node.used;
+                if re[..node::NODE_HEADER_LEN] != page[..node::NODE_HEADER_LEN] || re[n..] != page[n..] {
+                    bad.push((name.clone(), off));
+                }
+                if page[node::NODE_HEADER_LEN..n].iter().any(|&b| b != 0) {
+                    gaps += 1;
+                }
+                checked += 1;
+            }
+        }
+        Ok((checked, bad, gaps))
     }
 
     // ---- internals ----

@@ -143,8 +143,51 @@ switch (args[0])
         Console.WriteLine($"{new FileInfo(f).Length} bytes");
         break;
     }
+    case "ops":
+    {
+        // Apply a JSON list of operations through the DDA API (same engine path the kiosk/legacy
+        // app use). ops file: [{ "op": "insert"|"update"|"delete", "table": "...", "key": "...",
+        //   "values": { "Col": "text" | {"base64": "..."} | 123 } }]
+        var ops = JsonDocument.Parse(File.ReadAllText(args[2])).RootElement;
+        using var db = dda.OpenDatabase(f, VistaDBDatabaseOpenMode.ExclusiveReadWrite, null);
+        foreach (var op in ops.EnumerateArray())
+        {
+            string kind = op.GetProperty("op").GetString(), table = op.GetProperty("table").GetString();
+            using var t = db.OpenTable(table, false, false);
+            var s = db.TableSchema(table);
+            string keyCol = s[0].Name;
+            void PutAll()
+            {
+                if (!op.TryGetProperty("values", out var vals)) return;
+                foreach (var p in vals.EnumerateObject())
+                {
+                    int idx = -1;
+                    for (int i = 0; i < s.ColumnCount; i++) if (s[i].Name == p.Name) idx = i;
+                    if (p.Value.ValueKind == JsonValueKind.String) t.PutString(p.Name, p.Value.GetString());
+                    else if (p.Value.ValueKind == JsonValueKind.Number) t.Put(idx, p.Value.GetInt32());
+                    else if (p.Value.ValueKind == JsonValueKind.Object) t.Put(idx, Convert.FromBase64String(p.Value.GetProperty("base64").GetString()));
+                }
+            }
+            bool Seek(string key)
+            {
+                t.ActiveIndex = s.Indexes.Values.Cast<IVistaDBIndexInformation>().First().Name;
+                t.First();
+                while (!t.EndOfTable) { if (t.Get(0).Value?.ToString() == key) return true; t.Next(); }
+                return false;
+            }
+            string key = op.GetProperty("key").GetString();
+            switch (kind)
+            {
+                case "insert": t.Insert(); t.PutString(keyCol, key); PutAll(); t.Post(); break;
+                case "update": if (!Seek(key)) throw new Exception($"{table} {key} not found"); PutAll(); t.Post(); break;
+                case "delete": if (!Seek(key)) throw new Exception($"{table} {key} not found"); t.Delete(); break;
+            }
+            Console.WriteLine($"{kind} {table} {key} ok");
+        }
+        break;
+    }
     default:
-        Console.Error.WriteLine("usage: schema|dump|exp1|exp2 <file> [outdir]");
+        Console.Error.WriteLine("usage: schema|dump|exp1|exp2|ops <file> [outdir|opsfile]");
         return 2;
 }
 return 0;

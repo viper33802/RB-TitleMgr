@@ -83,6 +83,14 @@ impl TextEncoding {
             _ => Self::Windows1252,
         }
     }
+    pub(crate) fn encode(self, s: &str) -> Vec<u8> {
+        match self {
+            Self::Windows1252 => encoding_rs::WINDOWS_1252.encode(s).0.into_owned(),
+            Self::Utf8 => s.as_bytes().to_vec(),
+            Self::Utf16Le => s.encode_utf16().flat_map(|u| u.to_le_bytes()).collect(),
+        }
+    }
+
     pub(crate) fn decode(self, bytes: &[u8]) -> String {
         match self {
             Self::Windows1252 => encoding_rs::WINDOWS_1252.decode_without_bom_handling(bytes).0.into_owned(),
@@ -111,8 +119,10 @@ pub(crate) fn read_string(
             let pre = u16_at(b, o)? as usize;
             let len = len.checked_sub(2).ok_or(Error::Corrupt("string length < 2"))?;
             let suffix = enc.decode(slice(b, o + 2, len)?);
+            // prefix length counts UTF-16 code units (.NET string indexing)
             let s = if pre > 0 {
-                let mut s: String = prev.chars().take(pre).collect();
+                let units: Vec<u16> = prev.encode_utf16().take(pre).collect();
+                let mut s = String::from_utf16_lossy(&units);
                 s.push_str(&suffix);
                 s
             } else {
@@ -121,5 +131,96 @@ pub(crate) fn read_string(
             Ok((s, o + 2 + len))
         }
         _ => Ok((enc.decode(slice(b, o, len)?), o + len)),
+    }
+}
+
+// ------------------------------------------------------------------ writers
+
+/// Byte count chosen by the engine for an Int delta (`im.t`): 4/12/20/28 payload bits;
+/// a delta is "negative" (stored complemented) only when its top 4 bits are all set.
+fn int_width(delta: i32) -> (usize, bool, u32) {
+    let mut v = delta as u32;
+    let neg = v & 0xF000_0000 == 0xF000_0000;
+    if neg {
+        v = !v;
+    }
+    let n = match v {
+        0..=15 => 1,
+        16..=4095 => 2,
+        4096..=1_048_575 => 3,
+        1_048_576..=268_435_455 => 4,
+        _ => 5,
+    };
+    (n, neg, v)
+}
+
+pub(crate) fn write_int(out: &mut Vec<u8>, v: i32, prev: Option<i32>) {
+    let Some(prev) = prev else {
+        out.extend_from_slice(&v.to_le_bytes());
+        return;
+    };
+    let (n, neg, mag) = int_width(v.wrapping_sub(prev));
+    if n > 4 {
+        out.push(4);
+        out.extend_from_slice(&mag.to_le_bytes());
+        return;
+    }
+    let packed = (mag << 4) | if neg { 8 } else { 0 } | (n as u32 - 1);
+    out.extend_from_slice(&packed.to_le_bytes()[..n]);
+}
+
+/// BigInt delta width (`km.t`): 3/11/19/27/35/43/51/59 payload bits; negative when top 5 bits set.
+fn bigint_width(delta: i64) -> (usize, bool, u64) {
+    let mut v = delta as u64;
+    let neg = v & 0xF800_0000_0000_0000 == 0xF800_0000_0000_0000;
+    if neg {
+        v = !v;
+    }
+    let n = match v {
+        0..=7 => 1,
+        8..=2047 => 2,
+        2048..=524_287 => 3,
+        524_288..=134_217_727 => 4,
+        134_217_728..=34_359_738_367 => 5,
+        34_359_738_368..=8_796_093_022_207 => 6,
+        8_796_093_022_208..=2_251_799_813_685_247 => 7,
+        2_251_799_813_685_248..=576_460_752_303_423_487 => 8,
+        _ => 9,
+    };
+    (n, neg, v)
+}
+
+pub(crate) fn write_bigint(out: &mut Vec<u8>, v: i64, prev: Option<i64>) {
+    let Some(prev) = prev else {
+        out.extend_from_slice(&v.to_le_bytes());
+        return;
+    };
+    let (n, neg, mag) = bigint_width(v.wrapping_sub(prev));
+    if n > 8 {
+        out.push(8);
+        out.extend_from_slice(&mag.to_le_bytes());
+        return;
+    }
+    let packed = (mag << 5) | if neg { 0x10 } else { 0 } | (n as u64 - 1);
+    out.extend_from_slice(&packed.to_le_bytes()[..n]);
+}
+
+/// Char-family writer (`ke.Io`): shared prefix in UTF-16 code units against the previous value.
+pub(crate) fn write_string(out: &mut Vec<u8>, s: &str, prev: Option<&str>, enc: TextEncoding, max_len: u16) {
+    match prev {
+        Some(prev) if max_len > 2 => {
+            let a: Vec<u16> = prev.encode_utf16().collect();
+            let b: Vec<u16> = s.encode_utf16().collect();
+            let pre = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+            let bytes = enc.encode(&String::from_utf16_lossy(&b[pre..]));
+            out.extend_from_slice(&((bytes.len() + 2) as u16).to_le_bytes());
+            out.extend_from_slice(&(pre as u16).to_le_bytes());
+            out.extend_from_slice(&bytes);
+        }
+        _ => {
+            let bytes = enc.encode(s);
+            out.extend_from_slice(&(bytes.len() as u16).to_le_bytes());
+            out.extend_from_slice(&bytes);
+        }
     }
 }
