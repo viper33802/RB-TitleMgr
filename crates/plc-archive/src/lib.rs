@@ -476,6 +476,34 @@ pub fn rewrite(src: impl AsRef<Path>, dst: impl AsRef<Path>, upserts: &[Inventor
     Ok(RewriteReport { inserted: inserts.len() as u64, updated: updates.len() as u64, records: n + inserts.len() as u64 })
 }
 
+/// Write a copy of `src` to `dst` passing every record through `f`, which may change it in
+/// place (barcode bytes must not change, so the sort order is kept) and returns whether it did.
+/// Returns the number of changed records. Used for whole-file maintenance (statuses, counts).
+pub fn rewrite_each(src: impl AsRef<Path>, dst: impl AsRef<Path>, mut f: impl FnMut(&mut Inventory) -> bool) -> Result<u64> {
+    let a = Archive::open(&src)?;
+    let file = File::create(&dst)?;
+    let mut w = std::io::BufWriter::with_capacity(8 << 20, file);
+    w.write_all(&a.map[..HEADER_LEN])?;
+    let mut changed = 0u64;
+    for i in 0..a.len() {
+        let raw = a.rec(i);
+        let mut inv = Inventory::decode(raw);
+        let before = inv.barcode.clone();
+        if f(&mut inv) {
+            if inv.barcode != before {
+                return Err(Error::BadBarcode(format!("{before}: barcodes cannot be changed by rewrite_each")));
+            }
+            w.write_all(&inv.encode()?)?;
+            changed += 1;
+        } else {
+            w.write_all(raw)?;
+        }
+    }
+    let f = w.into_inner().map_err(|e| Error::Io(e.into_error()))?;
+    f.sync_all()?;
+    Ok(changed)
+}
+
 /// Create an empty archive (header only), like `Archive.Create`.
 pub fn create(path: impl AsRef<Path>, origin_machine: &str, created_on_utc: &str) -> Result<()> {
     let mut h = vec![0u8; HEADER_LEN];
@@ -530,6 +558,36 @@ mod tests {
         let same = dir.path().join("same.data");
         rewrite(&p, &same, &[]).unwrap();
         assert_eq!(std::fs::read(&p).unwrap(), std::fs::read(&same).unwrap());
+    }
+
+    #[test]
+    fn rewrite_each_changes_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("inv.data");
+        create(&p, "T", "20261123000000").unwrap();
+        for (b, t) in [("0100", 1), ("0200", 2), ("0300", 3)] {
+            insert(&p, &Inventory { code: StatusCode::Thinned, total_rental_count: 9, ..inv(b, t) }).unwrap();
+        }
+        let out = dir.path().join("out.data");
+        let n = rewrite_each(&p, &out, |r| {
+            if r.title_id == 2 {
+                r.code = StatusCode::Known;
+                r.total_rental_count = 0;
+                true
+            } else {
+                false
+            }
+        })
+        .unwrap();
+        assert_eq!(n, 1);
+        let a = Archive::open(&out).unwrap();
+        assert_eq!(a.find("0200").unwrap().1, inv("0200", 2));
+        assert_eq!(a.find("0100").unwrap().1.code, StatusCode::Thinned);
+        assert!(rewrite_each(&p, &out, |r| {
+            r.barcode = "9".into();
+            true
+        })
+        .is_err());
     }
 
     #[test]

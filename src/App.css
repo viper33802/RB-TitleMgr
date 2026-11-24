@@ -124,3 +124,16 @@ input.bad { border-color: var(--accent); }
 .hits { list-style: none; margin: 0 0 0 72px; padding: 0; max-height: 220px; overflow: auto; border: 1px solid var(--border); border-radius: 4px; background: var(--panel); }
 .hits li { padding: 4px 8px; cursor: pointer; display: flex; justify-content: space-between; gap: 8px; font-size: 12px; }
 .hits li:hover { background: var(--bg); }
+/* tools */
+.tools { display: flex; flex-direction: column; flex: 1; min-height: 0; gap: 6px; }
+.tools > .view { flex: 1; min-height: 0; }
+.subnav { display: flex; gap: 4px; }
+.subnav button { border: none; background: none; padding: 4px 10px; border-radius: 4px; }
+.subnav button.active { background: var(--panel); border: 1px solid var(--border); font-weight: 600; }
+.maintenance { flex: 1; overflow: auto; }
+.maintenance .form-body { max-width: 900px; }
+.maintenance h3 { margin: 10px 0 2px; }
+.maint { border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; display: flex; flex-direction: column; gap: 2px; }
+.maint p { margin: 2px 0; font-size: 12px; }
+.maint .toolbar.flat { padding: 0; }
+.maint .row span { width: auto !important; }

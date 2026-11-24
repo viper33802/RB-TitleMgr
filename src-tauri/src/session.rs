@@ -580,6 +580,51 @@ fn archive_session(app: &AppHandle, s: &Session) -> Res<()> {
     Ok(())
 }
 
+/// Replaces inventory.data atomically: `build(src, tmp)` writes the new file and returns how many
+/// records it added; the new file must have that many more records, be in sort order and pass
+/// `verify`; then it is renamed over the old one. On any failure the old file is untouched.
+/// Returns the new record count.
+pub(crate) fn replace_inventory(
+    state: &Shared,
+    path: &str,
+    build: impl FnOnce(&str, &str) -> Res<u64>,
+    verify: impl FnOnce(&Archive) -> Res<()>,
+) -> Res<u64> {
+    let mut st = state.write().map_err(err)?;
+    let before = st.inv.as_ref().map(|a| a.len()).ok_or("inventory.data is not open")?;
+    st.inv = None; // release the memory map before replacing the file
+    let tmp = format!("{path}.rbtm-new");
+    let result = (|| -> Res<u64> {
+        let added = build(path, &tmp)?;
+        let a = Archive::open(&tmp).map_err(err)?;
+        if a.len() != before + added {
+            return Err(format!("record count {} != {} + {}", a.len(), before, added));
+        }
+        a.verify_sorted().map_err(|i| format!("new file is out of order at record {i}"))?;
+        verify(&a)?;
+        Ok(a.len())
+    })();
+    let fail = |st: &mut crate::data::AppState, e: String| {
+        let _ = std::fs::remove_file(&tmp);
+        st.inv = Archive::open(path).ok();
+        Err(format!("inventory.data was not changed: {e}"))
+    };
+    let n = match result {
+        Ok(n) => n,
+        Err(e) => return fail(&mut st, e),
+    };
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        return fail(&mut st, e.to_string());
+    }
+    st.inv = Some(Archive::open(path).map_err(err)?);
+    st.inv_fp = fingerprint(path);
+    Ok(n)
+}
+
+pub(crate) fn pending_barcodes(app: &AppHandle, sessions: &Sessions) -> Res<usize> {
+    Ok(peek_session(app, sessions)?.map(|s| s.edits.len()).unwrap_or(0))
+}
+
 /// Write all pending inventory.data changes in one pass and close the session.
 #[tauri::command(async)]
 pub fn session_finish(
@@ -607,40 +652,15 @@ pub fn session_finish(
             .iter()
             .map(|e| Inventory { barcode: e.barcode.clone(), title_id: e.title_id, code: StatusCode::Known, total_rental_count: 0 })
             .collect();
-        let mut st = state.write().map_err(err)?;
-        let before = st.inv.as_ref().map(|a| a.len()).ok_or("inventory.data is not open")?;
-        st.inv = None; // release the memory map before replacing the file
-        let tmp = format!("{path}.rbtm-new");
-        let result = (|| -> Res<plc_archive::RewriteReport> {
-            let r = plc_archive::rewrite(&path, &tmp, &upserts).map_err(err)?;
-            let a = Archive::open(&tmp).map_err(err)?;
-            if a.len() != before + r.inserted {
-                return Err(format!("record count {} != {} + {}", a.len(), before, r.inserted));
-            }
-            a.verify_sorted().map_err(|i| format!("new file is out of order at record {i}"))?;
+        let r = replace_inventory(&state, &path, |src, tmp| plc_archive::rewrite(src, tmp, &upserts).map(|r| r.inserted).map_err(err), |a| {
             for u in &upserts {
                 if a.find(&u.barcode).map(|(_, x)| x) != Some(u.clone()) {
                     return Err(format!("{} does not read back from the new file", u.barcode));
                 }
             }
-            Ok(r)
-        })();
-        let r = match result {
-            Ok(r) => r,
-            Err(e) => {
-                let _ = std::fs::remove_file(&tmp);
-                st.inv = Archive::open(&path).ok();
-                return Err(format!("inventory.data was not changed: {e}"));
-            }
-        };
-        if let Err(e) = std::fs::rename(&tmp, &path) {
-            let _ = std::fs::remove_file(&tmp);
-            st.inv = Archive::open(&path).ok();
-            return Err(format!("inventory.data was not changed: {e}"));
-        }
-        st.inv = Some(Archive::open(&path).map_err(err)?);
-        st.inv_fp = fingerprint(&path);
-        records = r.records;
+            Ok(())
+        })?;
+        records = r;
     } else {
         records = state.read().map_err(err)?.inventory().map(|a| a.len()).unwrap_or(0);
     }

@@ -4,6 +4,7 @@ mod data;
 mod profile_write;
 mod session;
 mod labels_cmd;
+mod maintenance;
 mod metadata;
 mod settings;
 
@@ -71,6 +72,9 @@ pub fn run() {
             session::disc_remove,
             session::session_finish,
             session::session_discard,
+            maintenance::maint_inventory,
+            maintenance::maint_profile,
+            maintenance::maint_check,
             metadata::tmdb_search,
             metadata::tmdb_movie,
             metadata::igdb_search,

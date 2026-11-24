@@ -2,16 +2,15 @@ import { AllCommunityModule, ModuleRegistry } from "ag-grid-community";
 import { useCallback, useEffect, useState } from "react";
 import { api, type SessionView, type Status, type TitleRow } from "./api";
 import AddDiscs from "./views/AddDiscs";
-import Inventory from "./views/Inventory";
 import Labels from "./views/Labels";
 import SettingsView from "./views/Settings";
-import Tables from "./views/Tables";
+import Tools from "./views/Tools";
 import Titles from "./views/Titles";
 import "./App.css";
 
 ModuleRegistry.registerModules([AllCommunityModule]);
 
-const TABS = ["Add discs", "Titles", "Labels", "Inventory", "Tables", "Settings"] as const;
+const TABS = ["Add discs", "Titles", "Labels", "Tools", "Settings"] as const;
 type Tab = (typeof TABS)[number];
 
 export type LabelRequest = { title: TitleRow; barcode?: string; seq: number };
@@ -92,11 +91,14 @@ export default function App() {
         <section className="view" style={show("Labels")}>
           <Labels profileOpen={profileOpen} inventoryOpen={inventoryOpen} titles={titles} request={labelRequest} sheetVersion={sheetVersion} />
         </section>
-        <section className="view" style={show("Inventory")}>
-          <Inventory enabled={inventoryOpen} total={status?.inventoryRecords ?? 0} />
-        </section>
-        <section className="view" style={show("Tables")}>
-          <Tables enabled={profileOpen} tables={status?.tables ?? []} />
+        <section className="view" style={show("Tools")}>
+          <Tools
+            profileOpen={profileOpen}
+            inventoryOpen={inventoryOpen}
+            tables={status?.tables ?? []}
+            inventoryRecords={status?.inventoryRecords ?? 0}
+            onDataChanged={refresh}
+          />
         </section>
         <section className="view" style={show("Settings")}>
           <SettingsView onSaved={setStatus} />

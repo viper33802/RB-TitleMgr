@@ -20,15 +20,19 @@ The app runs on a separate device against copies of the kiosk files (see `docs/w
 2. ~~inventory.data writes in the app~~ - **done**: pending barcodes in `session.json`, written at Finish with `plc_archive::rewrite` (checked, atomic rename); see `docs/backups.md`.
 3. ~~Add discs view~~ - **done**: the search -> resolve title (existing / add format / new title) -> barcode -> sheet position loop, with Finish. New titles are entered by hand until step 4.
 4. ~~TMDB / IGDB clients~~ - **done**: search + details pre-fill the new-title form (`src-tauri/src/metadata.rs`), legacy requests and field rules; posters downloaded and converted on Create. Needs the keys in Settings and internet; mapping is unit-tested against recorded response shapes (not yet run against the live APIs).
-5. **Title editing** incl. the legacy carousel features (add/remove a group to "Hit Movies" 1020 / "Top 20 Movies" 1093, see `docs/workflow.md`).
-6. **Tools > DB maintenance** (below).
+5. ~~Title editing~~ - **done**: Titles panel > Edit (editable fields only, every other field kept; group name; poster; do-not-rent date) and Add to / Remove from carousel (whole group, legacy rules).
+6. ~~Tools > DB maintenance~~ - **done**: Tools tab (Maintenance, Tables, Inventory). Each action counts first, then applies with a backup: clear stale thinning statuses, reset rental counts (scoped), clear carousel, clear do-not-rent dates, remove a field (protected tables and required fields refused), integrity check (re-encode, full table reads, kiosk parse rules, archive order, duplicate barcodes).
+
+## Open
+- Run the TMDB / IGDB lookups against the live APIs with real keys (the build environment has no access to them).
+- First real session on copies of the kiosk files, then on the kiosk.
 
 ## UI decisions
 - SLS12 labels are donuts: the 15 mm die-cut centre dot is waste, so the title code is printed on it for tracking.
 - Label position is chosen on a generated SLS12 sheet graphic (4x5 round labels, real sheetlabels.com geometry); occupied positions show their barcode and format colour.
 - **Backups** (Settings > Backups): on by default, can be turned off; keep 50 and/or 2 GB; one full compressed copy of the oldest backup; folder in the app data folder with an Open folder link.
-- **Keep the raw DB browsers in the final app** for long-term troubleshooting: the generic table browser (every profile.data table, record fields flattened, raw record text) and the full inventory.data grid. Eventually move them under a **Tools** section rather than top-level tabs.
-- **Tools > DB maintenance** (planned):
+- **Raw DB browsers are kept** for long-term troubleshooting, now under **Tools**: the generic table browser (every profile.data table, record fields flattened, raw record text) and the full inventory.data grid.
+- **Tools > DB maintenance** (implemented):
   - inventory.data (decided; the kiosk never writes this file, so its statuses and counts are a frozen Redbox snapshot):
     - **Clear stale thinning statuses**: Thinned (3), Rebalancing (7) and Redeployment (8) -> Known across the whole file. These are Redbox thin orders that would get reused barcodes pulled. In-place updates, no rewrite.
     - **Damaged, WrongTitle, Fraud (and PR1/PR2, believed to be promotion statuses; unused by the kiosk code and absent from the sample) are never cleared globally**: they protect against vending a bad original disc. They are cleared only when a barcode is reused (see `docs/workflow.md`).

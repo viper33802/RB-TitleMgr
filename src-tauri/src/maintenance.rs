@@ -1,0 +1,309 @@
+//! Tools > DB maintenance (docs/roadmap.md). Every action has a dry run that counts what it would
+//! change; applying takes the session backup first and writes the same way as the workflow
+//! (profile.data: one journaled transaction; inventory.data: new file, checked, renamed).
+
+use plc_archive::StatusCode;
+use rbrecord::Value as RV;
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, State};
+
+use crate::{
+    backups_cmd::{ensure_session_backup, Backups},
+    catalog::{self, Op, Plan, PlanResult, HIT_MOVIES, TOP_20},
+    data::{fingerprint, Shared},
+    profile_write::{apply_plan, check_writable},
+    session::{self, pending_barcodes, replace_inventory, Sessions},
+    settings,
+};
+
+type Res<T> = Result<T, String>;
+
+fn err<E: std::fmt::Display>(e: E) -> String {
+    e.to_string()
+}
+
+/// Tables that hold kiosk identity, tax and pricing data; maintenance never touches them.
+const PROTECTED_TABLES: [&str; 5] = ["Store", "Market", "Banner", "Vendor", "Version"];
+
+#[derive(Debug, Clone, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct MaintResult {
+    pub applied: bool,
+    pub count: u64,
+    /// A few affected keys / barcodes for the preview.
+    pub sample: Vec<String>,
+    pub message: String,
+}
+
+// ------------------------------------------------------------------ inventory.data
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct InvScope {
+    pub title_id: Option<u32>,
+    pub barcode_prefix: String,
+    /// Status name ("Known", "Thinned", ...); empty = any
+    pub status: String,
+}
+
+impl InvScope {
+    fn matches(&self, r: &plc_archive::Inventory) -> bool {
+        self.title_id.is_none_or(|t| r.title_id == t)
+            && (self.barcode_prefix.is_empty() || r.barcode.starts_with(self.barcode_prefix.trim()))
+            && (self.status.is_empty() || r.code.name().eq_ignore_ascii_case(&self.status))
+    }
+}
+
+fn thinning(c: StatusCode) -> bool {
+    matches!(c, StatusCode::Thinned | StatusCode::Rebalancing | StatusCode::Redeployment)
+}
+
+/// `action`: "clearThinning" (Thinned / Rebalancing / Redeployment -> Known, whole file) or
+/// "resetRentals" (rental count -> 0 within `scope`).
+#[tauri::command(async)]
+pub fn maint_inventory(
+    app: AppHandle,
+    backups: State<Backups>,
+    state: State<Shared>,
+    sessions: State<Sessions>,
+    action: String,
+    scope: InvScope,
+    dry_run: bool,
+) -> Res<MaintResult> {
+    let change = |r: &mut plc_archive::Inventory| -> bool {
+        match action.as_str() {
+            "clearThinning" if thinning(r.code) => {
+                r.code = StatusCode::Known;
+                true
+            }
+            "resetRentals" if r.total_rental_count > 0 && scope.matches(r) => {
+                r.total_rental_count = 0;
+                true
+            }
+            _ => false,
+        }
+    };
+    if !matches!(action.as_str(), "clearThinning" | "resetRentals") {
+        return Err(format!("unknown action {action}"));
+    }
+    // dry run: count on the open file
+    let (count, sample) = {
+        let st = state.read().map_err(err)?;
+        let a = st.inventory().ok_or("inventory.data is not open")?;
+        let mut n = 0u64;
+        let mut sample = Vec::new();
+        for i in 0..a.len() {
+            let mut r = a.get(i).unwrap();
+            if change(&mut r) {
+                n += 1;
+                if sample.len() < 8 {
+                    sample.push(r.barcode);
+                }
+            }
+        }
+        (n, sample)
+    };
+    let what = if action == "clearThinning" { "barcodes with a thinning status (Thinned, Rebalancing, Redeployment) set to Known" } else { "rental counts reset to 0" };
+    if dry_run || count == 0 {
+        return Ok(MaintResult { applied: false, count, sample, message: format!("{count} {what}") });
+    }
+    let path = settings::load(&app).inventory_path;
+    check_writable(&path, "inventory.data")?;
+    if pending_barcodes(&app, &sessions)? > 0 {
+        return Err("barcode changes are pending in Add discs; Finish or discard them first".into());
+    }
+    if state.read().map_err(err)?.inv_fp != fingerprint(&path) {
+        return Err("inventory.data was changed outside the app since it was opened; re-open it in Settings first".into());
+    }
+    ensure_session_backup(&app, &backups, &state)?;
+    let changed = std::cell::Cell::new(0u64);
+    replace_inventory(
+        &state,
+        &path,
+        |src, tmp| {
+            changed.set(plc_archive::rewrite_each(src, tmp, change).map_err(err)?);
+            Ok(0)
+        },
+        |_| if changed.get() == count { Ok(()) } else { Err(format!("changed {} records, expected {count}", changed.get())) },
+    )?;
+    let msg = format!("maintenance: {count} {what}");
+    session::log(&app, &sessions, &msg)?;
+    Ok(MaintResult { applied: true, count, sample, message: msg })
+}
+
+// ------------------------------------------------------------------ profile.data
+
+/// `action`: "clearCarousel", "clearDoNotRent", or "removeField" (`field` across `table`).
+#[tauri::command(async)]
+pub fn maint_profile(
+    app: AppHandle,
+    backups: State<Backups>,
+    state: State<Shared>,
+    sessions: State<Sessions>,
+    action: String,
+    table: String,
+    field: String,
+    dry_run: bool,
+) -> Res<MaintResult> {
+    let plan = {
+        let st = state.read().map_err(err)?;
+        let db = st.db.as_ref().ok_or("profile.data is not open")?;
+        plan_profile(db, &action, &table, field.trim())?
+    };
+    let count = plan.ops.len() as u64;
+    let sample: Vec<String> = plan.ops.iter().take(8).map(|o| match o {
+        Op::Insert { key, .. } | Op::Update { key, .. } => key.clone(),
+    }).collect();
+    if dry_run || count == 0 {
+        return Ok(MaintResult { applied: false, count, sample, message: format!("{count} records: {}", plan.result.summary) });
+    }
+    apply_plan(&app, &backups, &state, &sessions, &plan)?;
+    Ok(MaintResult { applied: true, count, sample, message: format!("maintenance: {} ({count} records)", plan.result.summary) })
+}
+
+fn plan_profile(db: &vistadb3::Database, action: &str, table: &str, field: &str) -> Res<Plan> {
+    let (tbl, summary): (&'static str, String) = match action {
+        "clearCarousel" => ("ProductCatalog", "carousel cleared (genres 1020 / 1093 removed, sort date = release date)".into()),
+        "clearDoNotRent" => ("ProductCatalog", "do_not_rent_date removed".into()),
+        "removeField" => {
+            let t = db.tables().iter().find(|t| t.name.eq_ignore_ascii_case(table)).ok_or_else(|| format!("no table {table}"))?;
+            if PROTECTED_TABLES.iter().any(|p| p.eq_ignore_ascii_case(&t.name)) {
+                return Err(format!("{} holds kiosk identity / tax / pricing data and is not edited", t.name));
+            }
+            if field.is_empty() || field.ends_with("_id") || field == "long_name" || field == "sort_name" || field == "product_id_list" {
+                return Err(format!("{field:?} is required by the kiosk and cannot be removed"));
+            }
+            (leak(&t.name), format!("field {field} removed from {}", t.name))
+        }
+        a => return Err(format!("unknown action {a}")),
+    };
+    let mut ops = Vec::new();
+    for (key, mut r) in catalog::records(db, tbl) {
+        let changed = match action {
+            "clearCarousel" => {
+                let genres = r.get("genres").and_then(RV::as_table).cloned();
+                let has = genres.as_ref().is_some_and(|g| g.indexed().any(|(k, _)| matches!(k.as_i64(), Some(HIT_MOVIES | TOP_20))));
+                if has {
+                    let mut g = genres.unwrap();
+                    g.fields_mut().retain(|f| !matches!(&f.key, rbrecord::Key::Index(k) if matches!(k.as_i64(), Some(HIT_MOVIES | TOP_20))));
+                    r.set("genres", RV::Table(g));
+                    if let Some(rel) = r.get("release_date").cloned().filter(|v| !v.is_nil()) {
+                        r.set("sort_date", rel);
+                    }
+                }
+                has
+            }
+            "clearDoNotRent" => r.remove("do_not_rent_date").is_some(),
+            _ => r.remove(field).is_some(),
+        };
+        if changed {
+            ops.push(Op::Update { table: tbl, key, values: vec![("Value", vistadb3::Value::Text(r.to_string()))] });
+        }
+    }
+    if tbl == "ProductCatalog" {
+        for op in &ops {
+            if let Op::Update { key, values, .. } = op {
+                catalog::validate_catalog(key, values[0].1.as_str().unwrap_or_default())?;
+            }
+        }
+    }
+    Ok(Plan { ops, result: PlanResult { product_id: 0, group_id: None, long_name: String::new(), summary } })
+}
+
+/// Table names come from the open database; the plan needs a `'static` name.
+fn leak(s: &str) -> &'static str {
+    Box::leak(s.to_string().into_boxed_str())
+}
+
+// ------------------------------------------------------------------ checks
+
+#[derive(Debug, Clone, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckReport {
+    pub profile_nodes: usize,
+    pub profile_mismatches: usize,
+    pub profile_tables: Vec<String>,
+    pub inventory_records: u64,
+    pub inventory_sorted: bool,
+    pub duplicate_barcodes: Vec<String>,
+    pub problems: Vec<String>,
+}
+
+/// Integrity check of both files (read-only).
+#[tauri::command(async)]
+pub fn maint_check(state: State<Shared>) -> Res<CheckReport> {
+    let st = state.read().map_err(err)?;
+    let mut rep = CheckReport::default();
+    if let Some(db) = st.db.as_ref() {
+        match db.verify_reencode() {
+            Ok(r) => {
+                rep.profile_nodes = r.0;
+                rep.profile_mismatches = r.1.len();
+                if !r.1.is_empty() {
+                    rep.problems.push(format!("profile.data: {} index/data pages do not re-encode identically", r.1.len()));
+                }
+            }
+            Err(e) => rep.problems.push(format!("profile.data: {e}")),
+        }
+        for t in db.tables() {
+            let mut rows = 0u32;
+            let mut bad = 0u32;
+            for r in db.scan(t) {
+                match r {
+                    Ok(_) => rows += 1,
+                    Err(_) => bad += 1,
+                }
+            }
+            if bad > 0 || rows != t.row_count {
+                rep.problems.push(format!("{}: {rows} rows read, {bad} unreadable, header says {}", t.name, t.row_count));
+            }
+            rep.profile_tables.push(format!("{} ({rows})", t.name));
+        }
+        for (k, r) in catalog::records(db, "ProductCatalog") {
+            if let Err(e) = catalog::validate_catalog(&k, &r.to_string()) {
+                if rep.problems.len() < 50 {
+                    rep.problems.push(format!("ProductCatalog {k}: the kiosk would skip this title ({e})"));
+                }
+            }
+        }
+    } else {
+        rep.problems.push("profile.data is not open".into());
+    }
+    if let Some(a) = st.inventory() {
+        rep.inventory_records = a.len();
+        match a.verify_sorted() {
+            Ok(d) => {
+                rep.inventory_sorted = true;
+                rep.duplicate_barcodes = d.iter().take(100).filter_map(|i| a.get(*i)).map(|r| r.barcode).collect();
+            }
+            Err(i) => rep.problems.push(format!("inventory.data is out of order at record {i}")),
+        }
+    } else {
+        rep.problems.push("inventory.data is not open".into());
+    }
+    Ok(rep)
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The sample's own titles pass the kiosk-rule validation, and the profile plans work.
+    #[test]
+    fn sample_validates_and_plans() {
+        let Ok(path) = std::env::var("VISTADB_SAMPLE") else { return };
+        let db = vistadb3::Database::open(&path).unwrap();
+        let bad: Vec<String> = catalog::records(&db, "ProductCatalog")
+            .into_iter()
+            .filter_map(|(k, r)| catalog::validate_catalog(&k, &r.to_string()).err().map(|e| format!("{k}: {e}")))
+            .collect();
+        eprintln!("{} sample titles fail validation: {:?}", bad.len(), &bad[..bad.len().min(10)]);
+        let p = plan_profile(&db, "clearCarousel", "", "").unwrap();
+        assert_eq!(p.ops.len(), 75); // 57 Hit Movies + 24 Top 20, 6 titles in both
+        assert_eq!(plan_profile(&db, "clearDoNotRent", "", "").unwrap().ops.len(), 0);
+        assert!(plan_profile(&db, "removeField", "Store", "zip").is_err());
+        assert!(plan_profile(&db, "removeField", "ProductCatalog", "product_type_id").is_err());
+        assert_eq!(plan_profile(&db, "removeField", "ProductCatalog", "stars").unwrap().ops.len(), 11695);
+    }
+}

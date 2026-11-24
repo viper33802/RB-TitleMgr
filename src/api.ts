@@ -186,6 +186,18 @@ export type TitleEdit = {
   inCarousel: boolean;
 };
 
+export type MaintResult = { applied: boolean; count: number; sample: string[]; message: string };
+export type InvScope = { titleId: number | null; barcodePrefix: string; status: string };
+export type CheckReport = {
+  profileNodes: number;
+  profileMismatches: number;
+  profileTables: string[];
+  inventoryRecords: number;
+  inventorySorted: boolean;
+  duplicateBarcodes: string[];
+  problems: string[];
+};
+
 export const api = {
   getSettings: () => invoke<Settings>("get_settings"),
   saveSettings: (settings: Settings) => invoke<Status>("save_settings", { settings }),
@@ -221,6 +233,9 @@ export const api = {
   tmdbMovie: (id: number) => invoke<Prefill>("tmdb_movie", { id }),
   igdbSearch: (query: string) => invoke<SearchHit[]>("igdb_search", { query }),
   igdbGame: (id: number, productTypeId: number) => invoke<Prefill>("igdb_game", { id, productTypeId }),
+  maintInventory: (action: string, scope: InvScope, dryRun: boolean) => invoke<MaintResult>("maint_inventory", { action, scope, dryRun }),
+  maintProfile: (action: string, table: string, field: string, dryRun: boolean) => invoke<MaintResult>("maint_profile", { action, table, field, dryRun }),
+  maintCheck: () => invoke<CheckReport>("maint_check"),
   sessionGet: () => invoke<SessionView>("session_get"),
   discAdd: (productId: number, barcode: string, position: number, formatId: number) =>
     invoke<DiscResult>("disc_add", { productId, barcode, position, formatId }),
