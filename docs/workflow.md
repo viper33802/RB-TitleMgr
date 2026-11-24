@@ -45,10 +45,10 @@ copy the DB files back to the kiosk (outside the app)
 | running_time | `H:MM` from runtime minutes |
 | starring | first 3 unique cast names (known_for_department = Acting) |
 | directors | first 3 unique crew names (known_for_department = Directing) |
-| rating_id | ProductRating whose `name` = latest US certification |
+| rating_id | ProductRating whose `name` = latest US certification (none -> NR) |
 | description | overview + `\r\n\r\nRated: <cert>` |
 | release_date, sort_date, national_street_date, merchandise_date, sellthru_date | TMDB release_date as `yyyyMMdd000000` |
-| genres | TMDB genre names that are valid for ProductFamily 1 -> Genres ids, `[id] = true` |
+| genres | TMDB genre names that are valid for ProductFamily 1 -> Genres ids, `[id] = true`. The rewrite also maps names the legacy app dropped: Science Fiction / Fantasy -> Sci-Fi & Fantasy, Thriller / Mystery -> Suspense, Music -> Musical; Action / Adventure also add Action & Adventure (the kiosk's Action button and carousel fallback). |
 | studio | first production company |
 | box_office_gross | revenue / 1,000,000 |
 | sell_thru true, sell_thru_new false, coming_soon_days 0, closed_captioned false, sellthru_price 0, number_of_players_text "" | constants |
@@ -64,7 +64,9 @@ copy the DB files back to the kiosk (outside the app)
 | genres | IGDB genres mapped (Hack and slash, Arcade, Shooter, Adventure -> Action-Games; Fighting; Music, Quiz/Trivia -> Music & Party; Sport, Racing -> Sports; Point-and-click, Puzzle, Card & Board, Pinball, Platform -> Family), kept if valid for ProductFamily 2 |
 | starring `{ "N/A" }`, directors `{ "NA" }`, running_time "", studio "", box_office_gross 0, stars 1 | constants |
 | dates | IGDB release date, same `yyyyMMddHHmmss` fields as movies |
-| image | IGDB cover, 262x370 JPEG into Cache |
+| image | IGDB cover (`t_cover_big`), 262x370 JPEG into Cache |
+| platforms | legacy IGDB ids, plus PS5 (167) and Xbox Series X\|S (169); the form warns that the kiosk shows those as DVD |
+| rating | ESRB via `age_ratings.organization = 1` + `rating_category.rating` (current IGDB API), falling back to the older `category = 1` + `rating` fields |
 
 ### TitleRollupXREF (decided: write it)
 *Kiosk finding (`docs/kiosk-data-usage.md`): the kiosk's loader never reads this table and rebuilds the mapping from ProductGroup type 1, so these rows are for consistency with Redbox's exports only. ProductGroup membership is what matters.*

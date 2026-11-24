@@ -4,6 +4,7 @@ mod data;
 mod profile_write;
 mod session;
 mod labels_cmd;
+mod metadata;
 mod settings;
 
 use std::sync::RwLock;
@@ -19,6 +20,7 @@ pub fn run() {
         .manage(backups_cmd::Backups::default())
         .manage(session::Sessions::default())
         .manage(session::StartupSession::default())
+        .manage(metadata::IgdbToken::default())
         .setup(|app| {
             // open the data files remembered in settings
             let s = settings::load(app.handle());
@@ -66,6 +68,10 @@ pub fn run() {
             session::disc_remove,
             session::session_finish,
             session::session_discard,
+            metadata::tmdb_search,
+            metadata::tmdb_movie,
+            metadata::igdb_search,
+            metadata::igdb_game,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

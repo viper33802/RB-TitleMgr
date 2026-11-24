@@ -1,6 +1,6 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { useMemo, useState } from "react";
-import { api, type Lookups, type PlanResult, type TitleSpec } from "../api";
+import { api, type Lookups, type PlanResult, type Prefill, type SearchHit, type TitleSpec } from "../api";
 
 const MOVIE_TYPES = [1, 2, 19]; // DVD, Blu-ray, 4K UHD: the formats the movie id rules cover
 
@@ -43,6 +43,10 @@ export default function NewTitleForm({
   const [preview, setPreview] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
+  const [query, setQuery] = useState(initialTitle);
+  const [hits, setHits] = useState<SearchHit[] | null>(null);
+  const [looking, setLooking] = useState("");
+  const [notes, setNotes] = useState<string[]>([]);
 
   const types = useMemo(
     () => lookups.types.filter((t) => t.family === family && (family !== 1 || MOVIE_TYPES.includes(t.id))),
@@ -58,6 +62,58 @@ export default function NewTitleForm({
     setTypeId(f === 1 ? 1 : 18);
     setRatingId(null);
     setGenres([]);
+    setHits(null);
+  };
+
+  const source = family === 1 ? "TMDB" : "IGDB";
+  const lookup = async () => {
+    setLooking(`Searching ${source}...`);
+    setMsg("");
+    try {
+      const h = family === 1 ? await api.tmdbSearch(query) : await api.igdbSearch(query);
+      setHits(h);
+      if (!h.length) setMsg(`No ${source} results.`);
+    } catch (e) {
+      setMsg(String(e));
+    } finally {
+      setLooking("");
+    }
+  };
+
+  const apply = (p: Prefill) => {
+    setTitle(p.title);
+    if (p.productTypeId != null) setTypeId(p.productTypeId);
+    setReleaseDate(p.releaseDate);
+    setRunningTime(p.runningTime);
+    setStarring(p.starring.join(", "));
+    setDirectors(p.directors.join(", "));
+    setRatingId(p.ratingId);
+    setDescription(p.description.replace(/\r\n/g, "\n"));
+    setGenres(p.genres);
+    setStudio(p.studio);
+    setGross(p.boxOfficeGross ? String(Math.round(p.boxOfficeGross * 1000) / 1000) : "0");
+    setNotes(p.notes);
+    setPoster(null);
+    setPreview(null);
+    if (p.posterPath) {
+      api.posterPreview(p.posterPath).then((d) => {
+        setPreview(d);
+        setPoster(p.posterPath);
+      }).catch((e) => setNotes((n) => [...n, String(e)]));
+    }
+  };
+
+  const pick = async (h: SearchHit) => {
+    setLooking("Loading details...");
+    setMsg("");
+    try {
+      apply(family === 1 ? await api.tmdbMovie(h.id) : await api.igdbGame(h.id, h.productTypeId ?? typeId));
+      setHits(null);
+    } catch (e) {
+      setMsg(String(e));
+    } finally {
+      setLooking("");
+    }
   };
 
   const pickPoster = async () => {
@@ -113,6 +169,32 @@ export default function NewTitleForm({
           <input type="radio" checked={!movie} onChange={() => switchFamily(2)} /> Game
         </label>
       </div>
+      <div className="row">
+        <span>{source}</span>
+        <input value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === "Enter" && lookup()} placeholder="search to fill the form" />
+        <button onClick={lookup} disabled={!!looking || !query.trim()}>
+          Search
+        </button>
+      </div>
+      {looking && <p className="muted note">{looking}</p>}
+      {hits && hits.length > 0 && (
+        <ul className="hits">
+          {hits.slice(0, 30).map((h) => (
+            <li key={`${h.id}-${h.platform}`} onClick={() => pick(h)}>
+              <span>{h.title}</span>
+              <span className="muted">
+                {h.year}
+                {h.platform ? ` · ${h.platform}` : ""}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {notes.map((n) => (
+        <p key={n} className="warn note">
+          {n}
+        </p>
+      ))}
       <label className="row">
         <span>Title</span>
         <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={movie ? "without format, e.g. Dune" : "without platform"} />

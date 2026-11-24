@@ -19,7 +19,7 @@ The app runs on a separate device against copies of the kiosk files (see `docs/w
    ~~profile.data writes in the app~~ - **done**: new movie / new game / add format to group (`src-tauri/src/catalog.rs`), journaled and verified (`profile_write.rs`); kiosk checks (date format, runtime, type and rating warnings). Results read correctly with the original VistaDB engine.
 2. ~~inventory.data writes in the app~~ - **done**: pending barcodes in `session.json`, written at Finish with `plc_archive::rewrite` (checked, atomic rename); see `docs/backups.md`.
 3. ~~Add discs view~~ - **done**: the search -> resolve title (existing / add format / new title) -> barcode -> sheet position loop, with Finish. New titles are entered by hand until step 4.
-4. **TMDB / IGDB clients** - search + detail fetch, poster resize to 262x370 JPEG.
+4. ~~TMDB / IGDB clients~~ - **done**: search + details pre-fill the new-title form (`src-tauri/src/metadata.rs`), legacy requests and field rules; posters downloaded and converted on Create. Needs the keys in Settings and internet; mapping is unit-tested against recorded response shapes (not yet run against the live APIs).
 5. **Title editing** incl. the legacy carousel features (add/remove a group to "Hit Movies" 1020 / "Top 20 Movies" 1093, see `docs/workflow.md`).
 6. **Tools > DB maintenance** (below).
 

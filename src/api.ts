@@ -142,6 +142,24 @@ export type FinishReport = {
   warnings: string[];
 };
 
+export type SearchHit = { id: number; title: string; year: string; productTypeId: number | null; platform: string };
+export type Prefill = {
+  title: string;
+  productTypeId: number | null;
+  releaseDate: string;
+  runningTime: string;
+  starring: string[];
+  directors: string[];
+  ratingId: number | null;
+  ratingName: string;
+  description: string;
+  genres: number[];
+  studio: string;
+  boxOfficeGross: number;
+  posterPath: string | null;
+  notes: string[];
+};
+
 export const api = {
   getSettings: () => invoke<Settings>("get_settings"),
   saveSettings: (settings: Settings) => invoke<Status>("save_settings", { settings }),
@@ -170,6 +188,10 @@ export const api = {
   posterPreview: (path: string) => invoke<string>("poster_preview", { path }),
   barcodeOptions: (productId: number) => invoke<BarcodeOptions>("barcode_options", { productId }),
   barcodeCheck: (barcode: string, productId: number) => invoke<BarcodeCheck>("barcode_check", { barcode, productId }),
+  tmdbSearch: (query: string) => invoke<SearchHit[]>("tmdb_search", { query }),
+  tmdbMovie: (id: number) => invoke<Prefill>("tmdb_movie", { id }),
+  igdbSearch: (query: string) => invoke<SearchHit[]>("igdb_search", { query }),
+  igdbGame: (id: number, productTypeId: number) => invoke<Prefill>("igdb_game", { id, productTypeId }),
   sessionGet: () => invoke<SessionView>("session_get"),
   discAdd: (productId: number, barcode: string, position: number, formatId: number) =>
     invoke<DiscResult>("disc_add", { productId, barcode, position, formatId }),
