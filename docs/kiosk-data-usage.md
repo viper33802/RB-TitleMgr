@@ -246,7 +246,7 @@ Changes not related to the data files:
    - *Clear statuses to Known*: makes copies vendable again, if the kiosk takes status from inventory.data on re-scan (inferred).
 9. **Hot reload:** with the community Data DLL, profile.data is re-read every 120 s and swapped in at the next idle Start screen. Copy-back can be "copy as a temp name, rename over profile.data" with no restart. With the stock DLL, copy it in as `profile.active` instead.
 10. **Never edit** Store, Market, Banner or Vendor: they hold tax, pricing and identity data for the kiosk.
-11. **TitleRollupXREF is ignored by the kiosk** (rebuilt from ProductGroup type 1). Writing it for movies stays harmless, but the roadmap "backfill TitleRollupXREF" maintenance item has no effect on the kiosk and can be dropped.
+11. **TitleRollupXREF is ignored by the kiosk** (rebuilt from ProductGroup type 1). Writing it for movies stays harmless; the planned backfill tool was dropped.
 12. **Validate before writing:** dates in `yyyyMMdd` / `yyyyMMddHHmmss`, numeric fields numeric. One bad value makes the kiosk silently skip the whole title.
 13. **Poster changes need a new file name** (the kiosk never overwrites an extracted image).
 

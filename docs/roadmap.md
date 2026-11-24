@@ -29,7 +29,6 @@ The app runs on a separate device against copies of the kiosk files (see `docs/w
 - **Keep the raw DB browsers in the final app** for long-term troubleshooting: the generic table browser (every profile.data table, record fields flattened, raw record text) and the full inventory.data grid. Eventually move them under a **Tools** section rather than top-level tabs.
 - **Tools > DB maintenance** (planned):
   - inventory.data: clear rental counts (TotalRentalCount -> 0), clear barcode statuses (status -> Known), optionally scoped to a title / barcode range / status.
-  - profile.data: backfill missing TitleRollupXREF rows for movie titles that belong to a ProductGroup (116 in the sample, mostly legacy-app additions). *Low priority: the kiosk never reads this table; it rebuilds the cross-reference from ProductGroup (`docs/kiosk-data-usage.md`). Consistency only.*
   - profile.data: clear the carousel (genres 1020 / 1093, restore sort_date = release_date).
   - profile.data: clear title `do_not_rent_date`, and other unwanted record values (generic "remove/blank field X across table Y" with preview of affected rows).
   - Every maintenance action: dry-run count first, backup snapshot first, then journaled writes.
