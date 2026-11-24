@@ -1,6 +1,6 @@
 # How the kiosk uses profile.data and inventory.data
 
-Research notes from decompiling `Redbox.Rental.Services.dll` (assembly version 1.88.0.80, the community-modified build), diffed against the unmodified `Redbox.Rental.Services.orig.dll` (same version), plus `Redbox.Rental.Model.dll`. This is not a re-implementation. It records which data elements the kiosk reads, what each one controls, and what that means for RB-TitleMgr.
+Research notes from decompiling `Redbox.Rental.Services.dll` (assembly version 1.88.0.80, the community-modified build), diffed against the unmodified `Redbox.Rental.Services.orig.dll` (same version), plus `Redbox.Rental.Model.dll` and the data layer `Redbox.Rental.Data.dll` (stock 2024-04-25 and community `.mod` 2024-10-21). This is not a re-implementation. It records which data elements the kiosk reads, what each one controls, and what that means for RB-TitleMgr.
 
 **Method.** The DLL was decompiled with ICSharpCode.Decompiler (500 source files), then data access was traced from `DataService`, `InventoryService` and `KioskProductView` out to the controllers. Field names were matched to the database using `KioskProductExtensions.ToDictionary()`. That method exports every title property under its snake_case profile.data name, so the mapping below is confirmed, not guessed.
 
@@ -9,7 +9,7 @@ Research notes from decompiling `Redbox.Rental.Services.dll` (assembly version 1
 - **inferred**: the code points to it, but the deciding code is in another assembly.
 - **not seen**: the element is not read anywhere in this DLL.
 
-`Redbox.Rental.Model.dll` holds only contracts and data classes: interfaces, DTOs and enums. The code that actually reads profile.data, the kiosk cache and inventory.data (the classes implementing `IProfileData`, `ICacheData` and `IInventoryData`) is in another assembly that was not examined. Where that code decides something, this document says so.
+`Redbox.Rental.Model.dll` holds only contracts and data classes: interfaces, DTOs and enums. `Redbox.Rental.Data.dll` contains the code that actually reads profile.data, the kiosk cache and inventory.data (`ProfileData`, `CacheData`, `InventoryData`). The Lua scripts and the `Redbox.KioskEngine.*` assemblies were not examined.
 
 ---
 
@@ -26,11 +26,24 @@ Research notes from decompiling `Redbox.Rental.Services.dll` (assembly version 1
 
 **Load and refresh** (verified):
 - On start, the cache, local and reservation data are loaded once.
-- profile.data is loaded at start, then checked every **120 s** for a *staged* new version (`_profileData.HasStaged()` → `Activate()` → load).
-- A staged profile is swapped in only when the Start screen calls `RentalRefreshIfNeeded()`, i.e. when the kiosk is idle. The product view is then rebuilt from scratch.
-- So the kiosk software has a way to pick up a replaced profile.data without restarting. Where it looks for the staged file is decided in `Redbox.Rental.Model` (inferred) and is worth confirming before relying on it. Restarting the app/service, as documented in `docs/workflow.md`, always works.
+- profile.data is loaded at start, then every **120 s** the data service asks the loader whether a new version is staged (`HasStaged()` → `Activate()` → load).
+- A newly loaded profile is swapped in only when the Start screen calls `RentalRefreshIfNeeded()`, i.e. when the kiosk is idle. The product view is then rebuilt from scratch.
+- **How staging works, from `Redbox.Rental.Data.ProfileData`:**
 
-**Images** (verified): `GetImage(name)` reads `<ImagesPath>/<name>` from disk, not from the database. `image_file` is the file name. The Cache table rows (key = image file name) are presumably written out to that folder by the profile loader (inferred; the loader is in another assembly). New posters therefore still go in the Cache table under the same name as `image_file`.
+| | Stock DLL | Community `.mod` DLL |
+|---|---|---|
+| `HasStaged()` | True if a file named **`profile.active`** exists in the data folder. The names really are this way round in the code: the staged file is `profile.active`. | **Always true.** |
+| `Activate()` | Deletes `profile.data`, then renames `profile.active` → `profile.data`. | Does nothing. |
+| Result | Drop a new file in as `profile.active`; it goes live within about 2 minutes, at the next idle Start screen. | **profile.data is re-read from disk every 120 s.** Overwriting it goes live within about 2 minutes, at the next idle Start screen. No restart is needed. |
+
+- The loader opens profile.data briefly for each load (`NonExclusiveReadWrite`) and closes it again, so the file is not held open between loads.
+- With the `.mod` DLL, copy a new profile.data in under a temporary name, then rename it over the old one. A plain copy could be read half-written by a load that starts mid-copy. Restarting the app/service also works.
+
+**Images** (verified): the kiosk shows posters from files on disk, not from the database.
+- `GetImage(name)` reads `<data folder>/<images folder>/<name>`; `image_file` is the file name.
+- On every profile load, the loader writes each Cache table row (`NAME` → `DATA`) to that folder, **but only if a file with that name doesn't exist yet**. Existing files are never overwritten, and old ones are never deleted.
+- **A new poster only needs a Cache row named exactly like `image_file`.**
+- **A changed poster must get a new file name.** Under the old name the kiosk keeps showing the old file. Naming posters by the SHA-1 of their contents (the legacy convention) handles this automatically.
 
 ---
 
@@ -86,6 +99,14 @@ Field names are the record keys (verified via `ToDictionary`). The "sample" colu
 | `stars` | not seen | | all |
 | `redbox_plus_eligible_date`, `discount_restriction`, digital SD/HD rent prices | Redbox+ browse, discount rules | Not in the sample; absent means not eligible and no restriction. | 0 |
 
+**Parsing rules** (verified in `ProfileData.LoadTitles`; the same rules apply to every table):
+- **Dates must be `yyyyMMdd` or `yyyyMMddHHmmss`.** Anything else throws.
+- Numbers and booleans must parse as their type.
+- **One bad value skips the whole record.** The kiosk logs "Unhandled exception occurred, skipping Key: … Value: …" and the title is simply missing.
+- Unknown keys are ignored.
+- The loader also understands `digital_hd_rent_price`, `digital_sd_rent_price`, `redbox_plus_eligible_date` and `discount_restriction`. All four are optional.
+- `genres` entries count only when their value is `true`.
+
 **Hard-coded product:** `1139` "Replacement Case" (empty case). It is always sellable, never in the carousel or "coming soon", and is sorted separately. Don't reuse that ID.
 
 ---
@@ -140,8 +161,12 @@ If its row is missing, the kiosk falls back to hard-coded values (IL, 8% tax, $5
 
 **SubPlatform**: badge and warning lookup by `sub_platform_id`.
 
-**Not read anywhere in this DLL:** TitleRollupXREF, MultiDiscXREF, ProductRating, ProductFamily, Genres (names), Banner, Vendor, Review, Version.
-- The Model's `IProfileDataInstance` *does* load TitleRollupXREF, MultiDiscXREF and ProductFamilies alongside ProductGroups, but the Services DLL never reads them. Whether the loader needs them to build ProductGroups is decided in the unexamined data-layer assembly.
+**Tables the loader reads** (`Redbox.Rental.Data.ProfileData`): Market, ProductCatalog, ProductFamily, ProductGroup, ProductType, Store, SubPlatform, Version and Cache (images).
+- Store: only the kiosk's own row (`Key` = kiosk ID) is loaded, or every row if no kiosk ID is set.
+
+**Tables the loader never reads:** **TitleRollupXREF, MultiDiscXREF, MultiDiscWorkaroundXREF**, ProductRating, Genres, Banner, Vendor, Review.
+- The three XREF tables are **rebuilt in memory from ProductGroup**: types 1, 3 and 6 respectively. The database tables are ignored.
+- **TitleRollupXREF rows therefore have no effect on the kiosk.** Only ProductGroup membership matters.
 - `Version` becomes `ProfileDataVersion` (origin machine and generated-on) and is reported by the data service.
 - Rollups here come only from ProductGroup type 1. Keep writing TitleRollupXREF rows as decided in `docs/workflow.md`; it costs nothing and keeps the file consistent with Redbox's own exports.
 
@@ -157,6 +182,13 @@ If its row is missing, the kiosk falls back to hard-coded values (IL, 8% tax, $5
 | `TotalRentalCount` (by barcode) | **Which physical copy to vend** (see below) and multi-disc matching (discs sorted by rental count). |
 | Header: created-on, origin machine, record count | Reported by the inventory service (health / diagnostics). |
 | Inventory action file (rebalances in, fill quantity, completed date) | Nightly thin job. A separate file, not inventory.data. |
+
+**Where a lookup is answered** (verified, `Redbox.Rental.Data.InventoryData`):
+1. `RapidStatus.active` (staged as `RapidStatus.data`; same ProductLookupCatalog format) is an overlay in the data folder that Redbox pushed. Merchandising orders are merged into it, and it **wins over inventory.data** for any barcode it contains.
+2. Otherwise inventory.data. It is **opened per lookup** (`Archive.Open` … `Dispose`) and is not held open, so replacing it between lookups is safe if done by rename.
+3. When `UseMerchOrdersForThinning` is on, codes 3 Thinned, 7 Rebalancing and 8 Redeployment are reported as 0 Known.
+
+With Redbox's servers gone, a `RapidStatus.active` left on a kiosk is stale. Anything in it overrides inventory.data, which could hide or contradict edits made by RB-TitleMgr. Check whether the kiosk's data folder still has one.
 
 **Status:**
 - The inventory.data status is not read in this DLL.
@@ -212,26 +244,21 @@ Changes not related to the data files:
    - *Clear `do_not_rent_date`*: confirmed useful, since the field is still enforced.
    - *Clear rental counts*: affects which copy gets vended first, nothing else.
    - *Clear statuses to Known*: makes copies vendable again, if the kiosk takes status from inventory.data on re-scan (inferred).
-9. **Hot reload:** the kiosk polls for a staged profile every 120 s and swaps it in at the Start screen. Restarting the app/service stays the documented method until the staging location is confirmed.
+9. **Hot reload:** with the community Data DLL, profile.data is re-read every 120 s and swapped in at the next idle Start screen. Copy-back can be "copy as a temp name, rename over profile.data" with no restart. With the stock DLL, copy it in as `profile.active` instead.
 10. **Never edit** Store, Market, Banner or Vendor: they hold tax, pricing and identity data for the kiosk.
+11. **TitleRollupXREF is ignored by the kiosk** (rebuilt from ProductGroup type 1). Writing it for movies stays harmless, but the roadmap "backfill TitleRollupXREF" maintenance item has no effect on the kiosk and can be dropped.
+12. **Validate before writing:** dates in `yyyyMMdd` / `yyyyMMddHHmmss`, numeric fields numeric. One bad value makes the kiosk silently skip the whole title.
+13. **Poster changes need a new file name** (the kiosk never overwrites an extracted image).
 
 ## 8. Open questions
 
 Answered:
-- `TitleType` members: 0–12, 17, 18, 19 (Model DLL).
-- Community changes: see §6.
+- `TitleType` members (Model DLL).
+- Community changes (§6).
+- How profile.data, Cache images and staging are loaded, and that the XREF tables are ignored (Data DLL).
 
-Still open. All of these are in the **one assembly that implements the data layer**: the classes behind `IProfileData`, `ICacheData` and `IInventoryData`.
+Remaining. It is outside the data files and **not needed for this project**:
 
-| Question | Why it matters to RB-TitleMgr |
-|---|---|
-| Does the loader build ProductGroups from the ProductGroup table only, or also need TitleRollupXREF / MultiDiscXREF? | Decides which rows a new title or format really requires. |
-| How do Cache table images reach `ImagesPath`? | Confirms new posters only need a Cache row. |
-| Where is a staged profile.data picked up from (`HasStaged` / `Activate`)? | Possible copy-back without a restart. |
-| How is a barcode's cache status seeded when a disc is scanned (from inventory.data status)? | Decides what status a new barcode must have, and whether "clear statuses" in DB maintenance works. |
-
-That assembly is probably one of the `Redbox.KioskEngine.*` DLLs or a separate data DLL. It can be found by searching the extracted drive for method names that only these classes and their callers contain:
-```
-grep -rla --include='*.dll' -e 'UpdateProductToBarcode' -e 'GetRapidStatusModificationTime' ~/projects/RedBox/ImageExtract/C
-```
-`Redbox.Rental.Model.dll` (interfaces) and `Redbox.Rental.Services.dll` (callers) will also match. Any other DLL in the list is the data layer.
+| Question | Where | Impact |
+|---|---|---|
+| Who writes a barcode's status into the kiosk cache (the `BarcodePosition` entries of the KioskEngine `cache` data store) when a disc is scanned, and from what? | Lua inventory scripts / KioskEngine data store | Only whether "reset statuses to Known" in inventory.data changes what the kiosk shows for copies already in the machine. Answering it requires the scan-flow Lua scripts, which is the rabbit hole to avoid. A test on the kiosk answers it faster: reset one barcode's status, re-scan the disc, and see whether the title shows in stock. |

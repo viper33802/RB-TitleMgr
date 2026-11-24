@@ -11,7 +11,7 @@
 The app runs on a separate device against copies of the kiosk files (see `docs/workflow.md`), so there is no live-file contention. Writes go to the selected files; backups and crash safety are described in `docs/backups.md`. (Findings kept for reference: `Archive.Open` holds `inventory.data` with `FileShare.Read`, `MemoryArchive.Open` loads it into RAM; VistaDB's open mode comes from the kiosk connection string.)
 
 ## Research
-- How the kiosk (`Redbox.Rental.Services.dll` 1.88.0.80, community build) uses each field of profile.data and inventory.data: `docs/kiosk-data-usage.md`. Finding to act on: product types 20 (PS5), 21 (Xbox Series X/S) and 22 (3D Blu-ray) load as DVD on the kiosk (Model `TitleType` enum stops at 19), so the app must warn before creating them. NC-17 (27) has no kiosk rating label.
+- How the kiosk (`Redbox.Rental.Services.dll` 1.88.0.80, community build) uses each field of profile.data and inventory.data: `docs/kiosk-data-usage.md`. Finding to act on: product types 20 (PS5), 21 (Xbox Series X/S) and 22 (3D Blu-ray) load as DVD on the kiosk (Model `TitleType` enum stops at 19), so the app must warn before creating them. NC-17 (27) has no kiosk rating label. Writes must validate dates (`yyyyMMdd` / `yyyyMMddHHmmss`) because the kiosk skips a whole title on one bad value. Poster changes need a new image name. With the community Data DLL the kiosk re-reads profile.data every 120 s, so copy-back can be a temp-name copy plus rename. A stale `RapidStatus.active` on the kiosk overrides inventory.data.
 
 ## Next (ordered for the primary workflow in docs/workflow.md)
 1. ~~VistaDB writer~~ - **done**: inserts + updates byte-identical to the engine (`crates/vistadb3`, `tests/writer_oracle.rs`).
@@ -29,7 +29,7 @@ The app runs on a separate device against copies of the kiosk files (see `docs/w
 - **Keep the raw DB browsers in the final app** for long-term troubleshooting: the generic table browser (every profile.data table, record fields flattened, raw record text) and the full inventory.data grid. Eventually move them under a **Tools** section rather than top-level tabs.
 - **Tools > DB maintenance** (planned):
   - inventory.data: clear rental counts (TotalRentalCount -> 0), clear barcode statuses (status -> Known), optionally scoped to a title / barcode range / status.
-  - profile.data: backfill missing TitleRollupXREF rows for movie titles that belong to a ProductGroup (116 in the sample, mostly legacy-app additions).
+  - profile.data: backfill missing TitleRollupXREF rows for movie titles that belong to a ProductGroup (116 in the sample, mostly legacy-app additions). *Low priority: the kiosk never reads this table; it rebuilds the cross-reference from ProductGroup (`docs/kiosk-data-usage.md`). Consistency only.*
   - profile.data: clear the carousel (genres 1020 / 1093, restore sort_date = release_date).
   - profile.data: clear title `do_not_rent_date`, and other unwanted record values (generic "remove/blank field X across table Y" with preview of affected rows).
   - Every maintenance action: dry-run count first, backup snapshot first, then journaled writes.
