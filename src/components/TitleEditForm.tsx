@@ -25,6 +25,7 @@ export default function TitleEditForm({
   const [poster, setPoster] = useState<string | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [allFormats, setAllFormats] = useState(true);
   const [msg, setMsg] = useState("");
 
   useEffect(() => {
@@ -62,7 +63,7 @@ export default function TitleEditForm({
     setBusy(true);
     setMsg("");
     try {
-      const saved = await api.titleUpdate({ ...e, starring: list(starring), directors: list(directors) }, poster);
+      const saved = await api.titleUpdate({ ...e, starring: list(starring), directors: list(directors) }, poster, allFormats);
       onSaved(saved);
     } catch (x) {
       setMsg(String(x));
@@ -174,6 +175,11 @@ export default function TitleEditForm({
         <button onClick={pickPoster}>Replace image...</button>
         {preview && <img className="poster-thumb" src={preview} alt="" />}
       </div>
+      {e.groupId != null && (
+        <label className="inline">
+          <input type="checkbox" checked={allFormats} onChange={(x) => setAllFormats(x.target.checked)} /> Apply to every format of this title (names keep their format suffix)
+        </label>
+      )}
       <div className="toolbar flat">
         <button className="primary" onClick={save} disabled={busy || !runtimeOk || !e.longName.trim() || !e.releaseDate}>
           {busy ? "Saving..." : "Save"}

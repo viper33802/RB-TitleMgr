@@ -332,77 +332,109 @@ pub fn map_igdb_game(g: &J, product_type_id: i64, lk: &Lookups) -> Prefill {
 }
 
 // ------------------------------------------------------------------ http
+//
+// Async on purpose: a blocking HTTP client inside Tauri's async runtime never returns (that
+// was the "search hangs" bug). Base URLs can be overridden with RBTM_* environment variables
+// so the flow can be tested against a local mock server.
 
-fn client() -> Res<reqwest::blocking::Client> {
-    reqwest::blocking::Client::builder().timeout(Duration::from_secs(20)).user_agent("RB-TitleMgr").build().map_err(err)
+fn base(var: &str, default: &str) -> String {
+    std::env::var(var).ok().filter(|v| !v.is_empty()).unwrap_or_else(|| default.to_string())
 }
 
-fn check(r: reqwest::blocking::Response, what: &str) -> Res<reqwest::blocking::Response> {
+fn client() -> Res<reqwest::Client> {
+    reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(25))
+        .user_agent("RB-TitleMgr")
+        .build()
+        .map_err(err)
+}
+
+async fn check(r: reqwest::Response, what: &str) -> Res<reqwest::Response> {
     let st = r.status();
     if st.is_success() {
         return Ok(r);
     }
-    let body = r.text().unwrap_or_default();
+    let body = r.text().await.unwrap_or_default();
     Err(match st.as_u16() {
         401 | 403 => format!("{what}: the key in Settings was rejected ({st})"),
         _ => format!("{what}: HTTP {st} {}", body.chars().take(200).collect::<String>()),
     })
 }
 
-fn tmdb_get(app: &AppHandle, path: &str) -> Res<J> {
+fn net_err(what: &str, e: reqwest::Error) -> String {
+    if e.is_timeout() {
+        format!("{what}: no answer within 25 s (check the internet connection)")
+    } else if e.is_connect() {
+        format!("{what}: cannot connect ({e})")
+    } else {
+        format!("{what}: {e}")
+    }
+}
+
+async fn tmdb_get(app: &AppHandle, path: &str) -> Res<J> {
     let token = settings::load(app).tmdb_token;
-    if token.trim().is_empty() {
+    let token = token.trim();
+    if token.is_empty() {
         return Err("set the TMDB bearer token in Settings".into());
     }
-    let r = client()?.get(format!("{TMDB}{path}")).bearer_auth(token.trim()).send().map_err(|e| format!("TMDB: {e}"))?;
-    check(r, "TMDB")?.json().map_err(err)
+    let url = format!("{}{path}", base("RBTM_TMDB_URL", TMDB));
+    let c = client()?;
+    // TMDB accepts either a v4 "API Read Access Token" (bearer) or a v3 API key (query param)
+    let req = if token.len() == 32 && token.bytes().all(|b| b.is_ascii_hexdigit()) {
+        c.get(&url).query(&[("api_key", token)])
+    } else {
+        c.get(&url).bearer_auth(token)
+    };
+    let r = req.send().await.map_err(|e| net_err("TMDB", e))?;
+    check(r, "TMDB").await?.json().await.map_err(err)
 }
 
 /// Twitch app token for IGDB, cached for the app run.
 #[derive(Default)]
 pub struct IgdbToken(Mutex<Option<(String, String, std::time::Instant)>>);
 
-fn igdb_post(app: &AppHandle, tok: &IgdbToken, endpoint: &str, body: &str) -> Res<J> {
+async fn igdb_post(app: &AppHandle, tok: &IgdbToken, endpoint: &str, body: &str) -> Res<J> {
     let set = settings::load(app);
     let (id, secret) = (set.igdb_client_id.trim().to_string(), set.igdb_client_secret.trim().to_string());
     if id.is_empty() || secret.is_empty() {
         return Err("set the IGDB client ID and secret in Settings".into());
     }
     let c = client()?;
-    let token = {
-        let mut g = tok.0.lock().map_err(err)?;
-        match g.as_ref() {
-            Some((cid, t, exp)) if *cid == id && *exp > std::time::Instant::now() => t.clone(),
-            _ => {
-                let r = c
-                    .post("https://id.twitch.tv/oauth2/token")
-                    .query(&[("client_id", id.as_str()), ("client_secret", secret.as_str()), ("grant_type", "client_credentials")])
-                    .send()
-                    .map_err(|e| format!("Twitch: {e}"))?;
-                let v: J = check(r, "IGDB login")?.json().map_err(err)?;
-                let t = s(&v, "access_token");
-                let secs = v.get("expires_in").and_then(J::as_u64).unwrap_or(3600).saturating_sub(300);
-                *g = Some((id.clone(), t.clone(), std::time::Instant::now() + Duration::from_secs(secs)));
-                t
-            }
+    let cached = tok.0.lock().map_err(err)?.as_ref().filter(|(cid, _, exp)| *cid == id && *exp > std::time::Instant::now()).map(|(_, t, _)| t.clone());
+    let token = match cached {
+        Some(t) => t,
+        None => {
+            let r = c
+                .post(base("RBTM_TWITCH_URL", "https://id.twitch.tv/oauth2/token"))
+                .query(&[("client_id", id.as_str()), ("client_secret", secret.as_str()), ("grant_type", "client_credentials")])
+                .send()
+                .await
+                .map_err(|e| net_err("IGDB login", e))?;
+            let v: J = check(r, "IGDB login").await?.json().await.map_err(err)?;
+            let t = s(&v, "access_token");
+            let secs = v.get("expires_in").and_then(J::as_u64).unwrap_or(3600).saturating_sub(300);
+            *tok.0.lock().map_err(err)? = Some((id.clone(), t.clone(), std::time::Instant::now() + Duration::from_secs(secs)));
+            t
         }
     };
     let r = c
-        .post(format!("{IGDB}/{endpoint}"))
+        .post(format!("{}/{endpoint}", base("RBTM_IGDB_URL", IGDB)))
         .header("Client-ID", &id)
         .bearer_auth(&token)
         .header("Content-Type", "text/plain")
         .body(body.to_string())
         .send()
-        .map_err(|e| format!("IGDB: {e}"))?;
-    check(r, "IGDB")?.json().map_err(err)
+        .await
+        .map_err(|e| net_err("IGDB", e))?;
+    check(r, "IGDB").await?.json().await.map_err(err)
 }
 
-fn download(app: &AppHandle, url: &str, name: &str) -> Res<String> {
+async fn download(app: &AppHandle, url: &str, name: &str) -> Res<String> {
     let dir = app.path().app_cache_dir().map_err(err)?.join("posters");
     std::fs::create_dir_all(&dir).map_err(err)?;
-    let r = client()?.get(url).send().map_err(|e| format!("poster: {e}"))?;
-    let bytes = check(r, "poster")?.bytes().map_err(err)?;
+    let r = client()?.get(url).send().await.map_err(|e| net_err("poster", e))?;
+    let bytes = check(r, "poster").await?.bytes().await.map_err(err)?;
     let path = dir.join(name);
     std::fs::write(&path, &bytes).map_err(err)?;
     Ok(path.to_string_lossy().into_owned())
@@ -419,22 +451,22 @@ fn quote(q: &str) -> String {
 
 // ------------------------------------------------------------------ commands
 
-#[tauri::command(async)]
-pub fn tmdb_search(app: AppHandle, query: String) -> Res<Vec<SearchHit>> {
+#[tauri::command]
+pub async fn tmdb_search(app: AppHandle, query: String) -> Res<Vec<SearchHit>> {
     let q = query.trim();
     if q.is_empty() {
         return Err("enter a title to search".into());
     }
     let url = format!("/search/movie?query={}&include_adult=false&language=en-US&page=1", urlencode(q));
-    Ok(map_tmdb_search(&tmdb_get(&app, &url)?))
+    Ok(map_tmdb_search(&tmdb_get(&app, &url).await?))
 }
 
-#[tauri::command(async)]
-pub fn tmdb_movie(app: AppHandle, state: State<Shared>, id: i64) -> Res<Prefill> {
-    let v = tmdb_get(&app, &format!("/movie/{id}?language=en-US&append_to_response=credits,release_dates"))?;
+#[tauri::command]
+pub async fn tmdb_movie(app: AppHandle, state: State<'_, Shared>, id: i64) -> Res<Prefill> {
+    let v = tmdb_get(&app, &format!("/movie/{id}?language=en-US&append_to_response=credits,release_dates")).await?;
     let mut p = map_tmdb_movie(&v, &lookups(&state)?);
     if let Some(path) = v.get("poster_path").and_then(J::as_str).filter(|x| !x.is_empty()) {
-        match download(&app, &format!("{TMDB_POSTER}{path}"), &format!("tmdb-{id}{}", ext(path))) {
+        match download(&app, &format!("{}{path}", base("RBTM_TMDB_IMG", TMDB_POSTER)), &format!("tmdb-{id}{}", ext(path))).await {
             Ok(f) => p.poster_path = Some(f),
             Err(e) => p.notes.push(format!("Poster download failed: {e}")),
         }
@@ -453,23 +485,23 @@ fn igdb_game_query(id: i64) -> String {
     )
 }
 
-#[tauri::command(async)]
-pub fn igdb_search(app: AppHandle, state: State<Shared>, tok: State<IgdbToken>, query: String) -> Res<Vec<SearchHit>> {
+#[tauri::command]
+pub async fn igdb_search(app: AppHandle, state: State<'_, Shared>, tok: State<'_, IgdbToken>, query: String) -> Res<Vec<SearchHit>> {
     let q = query.trim();
     if q.is_empty() {
         return Err("enter a title to search".into());
     }
-    let v = igdb_post(&app, &tok, "games", &format!("search \"{}\"; fields name, platforms, first_release_date; limit 100;", quote(q)))?;
+    let v = igdb_post(&app, &tok, "games", &format!("search \"{}\"; fields name, platforms, first_release_date; limit 100;", quote(q))).await?;
     Ok(map_igdb_search(&v, &lookups(&state)?))
 }
 
-#[tauri::command(async)]
-pub fn igdb_game(app: AppHandle, state: State<Shared>, tok: State<IgdbToken>, id: i64, product_type_id: i64) -> Res<Prefill> {
-    let v = igdb_post(&app, &tok, "games", &igdb_game_query(id))?;
-    let g = v.as_array().and_then(|a| a.first()).ok_or("IGDB returned no game")?;
-    let mut p = map_igdb_game(g, product_type_id, &lookups(&state)?);
+#[tauri::command]
+pub async fn igdb_game(app: AppHandle, state: State<'_, Shared>, tok: State<'_, IgdbToken>, id: i64, product_type_id: i64) -> Res<Prefill> {
+    let v = igdb_post(&app, &tok, "games", &igdb_game_query(id)).await?;
+    let g = v.as_array().and_then(|a| a.first()).ok_or("IGDB returned no game")?.clone();
+    let mut p = map_igdb_game(&g, product_type_id, &lookups(&state)?);
     if let Some(img) = g.pointer("/cover/image_id").and_then(J::as_str) {
-        match download(&app, &format!("{IGDB_COVER}/{img}.jpg"), &format!("igdb-{img}.jpg")) {
+        match download(&app, &format!("{}/{img}.jpg", base("RBTM_IGDB_IMG", IGDB_COVER)), &format!("igdb-{img}.jpg")).await {
             Ok(f) => p.poster_path = Some(f),
             Err(e) => p.notes.push(format!("Cover download failed: {e}")),
         }

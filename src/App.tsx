@@ -1,6 +1,6 @@
 import { AllCommunityModule, ModuleRegistry } from "ag-grid-community";
 import { useCallback, useEffect, useState } from "react";
-import { api, type SessionView, type Status, type TitleRow } from "./api";
+import { api, type GroupRow, type SessionView, type Status, type TitleRow } from "./api";
 import AddDiscs from "./views/AddDiscs";
 import Labels from "./views/Labels";
 import SettingsView from "./views/Settings";
@@ -19,6 +19,7 @@ export default function App() {
   const [tab, setTab] = useState<Tab>("Add discs");
   const [status, setStatus] = useState<Status | null>(null);
   const [titles, setTitles] = useState<TitleRow[]>([]);
+  const [groups, setGroups] = useState<GroupRow[]>([]);
   const [titlesError, setTitlesError] = useState("");
   const [labelRequest, setLabelRequest] = useState<LabelRequest | null>(null);
   const [session, setSession] = useState<SessionView | null>(null);
@@ -33,11 +34,17 @@ export default function App() {
     if (status && !status.profileOpen && !status.inventoryOpen) setTab("Settings");
   }, [status]);
 
-  // titles are shared by Titles and Labels; reload when the data files change
+  // catalog rows (Labels) and title groups (Add discs, Titles); reload when the data changes.
+  // Old rows stay on screen until the new ones arrive so views don't flash empty.
   useEffect(() => {
-    setTitles([]);
     setTitlesError("");
-    if (status?.profileOpen) api.titles().then(setTitles).catch((e) => setTitlesError(String(e)));
+    if (!status?.profileOpen) {
+      setTitles([]);
+      setGroups([]);
+      return;
+    }
+    api.titles().then(setTitles).catch((e) => setTitlesError(String(e)));
+    api.titleGroups().then(setGroups).catch((e) => setTitlesError(String(e)));
   }, [status]);
 
   const profileOpen = !!status?.profileOpen;
@@ -69,7 +76,7 @@ export default function App() {
           <AddDiscs
             profileOpen={profileOpen}
             inventoryOpen={inventoryOpen}
-            titles={titles}
+            groups={groups}
             onDataChanged={refresh}
             onSheetChanged={() => setSheetVersion((v) => v + 1)}
             onSession={setSession}
@@ -79,7 +86,7 @@ export default function App() {
           <Titles
             enabled={profileOpen}
             inventoryOpen={inventoryOpen}
-            rows={titles}
+            groups={groups}
             error={titlesError}
             onDataChanged={refresh}
             onMakeLabel={(title, barcode) => {

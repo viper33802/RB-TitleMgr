@@ -1,5 +1,5 @@
 import { open } from "@tauri-apps/plugin-dialog";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api, type Lookups, type PlanResult, type Prefill, type SearchHit, type TitleSpec } from "../api";
 
 const MOVIE_TYPES = [1, 2, 19]; // DVD, Blu-ray, 4K UHD: the formats the movie id rules cover
@@ -15,18 +15,25 @@ export default function NewTitleForm({
   lookups,
   initialTitle,
   initialTypeId,
+  initialFamily: familyProp,
+  autoSearch = false,
+  submitLabel = "Create title",
   onCreated,
   onCancel,
 }: {
   lookups: Lookups;
   initialTitle: string;
   initialTypeId: number | null;
+  initialFamily?: number;
+  autoSearch?: boolean;
+  submitLabel?: string;
   onCreated: (r: PlanResult) => void;
   onCancel: () => void;
 }) {
-  const initialFamily = lookups.types.find((t) => t.id === initialTypeId)?.family ?? 1;
+  const initialFamily = familyProp ?? lookups.types.find((t) => t.id === initialTypeId)?.family ?? 1;
   const [family, setFamily] = useState(initialFamily);
-  const [typeId, setTypeId] = useState<number>(initialTypeId && (initialFamily !== 1 || MOVIE_TYPES.includes(initialTypeId)) ? initialTypeId : family === 1 ? 1 : 18);
+  const typeFits = (id: number | null) => id != null && lookups.types.find((t) => t.id === id)?.family === initialFamily && (initialFamily !== 1 || MOVIE_TYPES.includes(id));
+  const [typeId, setTypeId] = useState<number>(typeFits(initialTypeId) ? initialTypeId! : initialFamily === 1 ? 1 : 18);
   const [title, setTitle] = useState(initialTitle);
   const [releaseDate, setReleaseDate] = useState("");
   const [ratingId, setRatingId] = useState<number | null>(null);
@@ -47,6 +54,7 @@ export default function NewTitleForm({
   const [hits, setHits] = useState<SearchHit[] | null>(null);
   const [looking, setLooking] = useState("");
   const [notes, setNotes] = useState<string[]>([]);
+  const [lookupMsg, setLookupMsg] = useState("");
 
   const types = useMemo(
     () => lookups.types.filter((t) => t.family === family && (family !== 1 || MOVIE_TYPES.includes(t.id))),
@@ -63,22 +71,29 @@ export default function NewTitleForm({
     setRatingId(null);
     setGenres([]);
     setHits(null);
+    if (query.trim()) lookup(query, f);
   };
 
   const source = family === 1 ? "TMDB" : "IGDB";
-  const lookup = async () => {
-    setLooking(`Searching ${source}...`);
-    setMsg("");
+  const lookup = async (q = query, f = family) => {
+    if (!q.trim()) return;
+    setLooking(`Searching ${f === 1 ? "TMDB" : "IGDB"} for "${q.trim()}"...`);
+    setLookupMsg("");
+    setHits(null);
     try {
-      const h = family === 1 ? await api.tmdbSearch(query) : await api.igdbSearch(query);
+      const h = f === 1 ? await api.tmdbSearch(q.trim()) : await api.igdbSearch(q.trim());
       setHits(h);
-      if (!h.length) setMsg(`No ${source} results.`);
+      if (!h.length) setLookupMsg(`No ${f === 1 ? "TMDB" : "IGDB"} results. Try other words or fill the form in by hand.`);
     } catch (e) {
-      setMsg(String(e));
+      setLookupMsg(String(e));
     } finally {
       setLooking("");
     }
   };
+
+  useEffect(() => {
+    if (autoSearch) lookup(initialTitle, initialFamily);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const apply = (p: Prefill) => {
     setTitle(p.title);
@@ -104,13 +119,13 @@ export default function NewTitleForm({
   };
 
   const pick = async (h: SearchHit) => {
-    setLooking("Loading details...");
-    setMsg("");
+    setLooking(`Loading ${h.title}...`);
+    setLookupMsg("");
     try {
       apply(family === 1 ? await api.tmdbMovie(h.id) : await api.igdbGame(h.id, h.productTypeId ?? typeId));
       setHits(null);
     } catch (e) {
-      setMsg(String(e));
+      setLookupMsg(String(e));
     } finally {
       setLooking("");
     }
@@ -172,24 +187,30 @@ export default function NewTitleForm({
       <div className="row">
         <span>{source}</span>
         <input value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === "Enter" && lookup()} placeholder="search to fill the form" />
-        <button onClick={lookup} disabled={!!looking || !query.trim()}>
+        <button onClick={() => lookup()} disabled={!!looking || !query.trim()}>
           Search
         </button>
       </div>
       {looking && <p className="muted note">{looking}</p>}
+      {lookupMsg && <p className="warn note">{lookupMsg}</p>}
       {hits && hits.length > 0 && (
-        <ul className="hits">
-          {hits.slice(0, 30).map((h) => (
-            <li key={`${h.id}-${h.platform}`} onClick={() => pick(h)}>
-              <span>{h.title}</span>
-              <span className="muted">
-                {h.year}
-                {h.platform ? ` · ${h.platform}` : ""}
-              </span>
-            </li>
-          ))}
-        </ul>
+        <>
+          <p className="muted note">Pick the match to fill the form, or <a href="#" className="link" onClick={(e) => (e.preventDefault(), setHits(null))}>fill it in by hand</a>.</p>
+          <ul className="hits big">
+            {hits.slice(0, 40).map((h) => (
+              <li key={`${h.id}-${h.platform}`} onClick={() => pick(h)}>
+                <span>{h.title}</span>
+                <span className="muted">
+                  {h.year}
+                  {h.platform ? ` · ${h.platform}` : ""}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </>
       )}
+      {!(hits && hits.length > 0) && !looking && (
+      <>
       {notes.map((n) => (
         <p key={n} className="warn note">
           {n}
@@ -285,13 +306,15 @@ export default function NewTitleForm({
       </div>
       <div className="toolbar flat">
         <button className="primary" onClick={create} disabled={busy || !title.trim() || !releaseDate || ratingId == null}>
-          {busy ? "Creating..." : "Create title"}
+          {busy ? "Creating..." : submitLabel}
         </button>
         <button onClick={onCancel} disabled={busy}>
           Cancel
         </button>
       </div>
       {msg && <p className="error note">{msg}</p>}
+      </>
+      )}
     </div>
   );
 }

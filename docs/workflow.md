@@ -23,7 +23,11 @@ copy the DB files back to the kiosk (outside the app)
 - **No live-file contention**: the app edits copies, so "working copy" vs live-edit is moot. Edits are written to the selected files directly. A backup snapshot of both files is taken automatically before the first write of each session (and at Finish), each write step is crash-safe, and the session keeps a log of what was added. Details: `docs/backups.md`.
 - **Writes needed**: profile.data (ProductCatalog insert/update, ProductGroup insert/update, TitleRollupXREF insert, Cache image insert) -> requires the VistaDB writer. inventory.data (barcode insert) -> `plc-archive` already supports sorted insert.
 - **Internet** is needed only on the TMDB/IGDB branch; the rest works offline.
-- One screen drives the loop (the **Add discs** tab, `src/views/AddDiscs.tsx`): search -> resolve title -> barcode -> position -> next disc, with the sheet always visible, then **Finish** writes inventory.data. The existing Titles/Labels/Inventory tabs remain for browsing; DB browsers move to Tools later.
+- One screen drives the loop (the **Add discs** tab, `src/views/AddDiscs.tsx`), with the sheet and session always visible on the right:
+  1. **Find**: a large search box over a full-height list of titles (one row per title group, with its formats as chips). Arrow keys + Enter or click. Below the list: *Not listed? Look up "query" on TMDB / IGDB*.
+  2. **Look up** (only when not listed): the list is replaced by the new-title form, which runs the lookup with the search text right away and shows the matches large; picking one fills the form (or *fill it in by hand*). *Create title and continue* goes to step 3 with the new title. *Back to search* returns.
+  3. **Disc**: poster and title; *This disc is* format buttons (DVD / Blu-ray / 4K UHD for movies, the title's platforms for games). Missing formats are dashed with a `+`; clicking one confirms and adds that format to the group. The last used format is preselected for the next disc. The best barcode is filled in and selected; *Add to sheet #N* (or Enter) adds it and returns to an empty search box.
+  Finish writes inventory.data.
 
 ## Rules for new profile.data entries (from the legacy app)
 
@@ -78,9 +82,10 @@ A new movie gets only the catalog entry for the disc's format (plus its ProductG
 ### Carousel / featured titles (legacy feature, keep)
 The kiosk's featured carousel is driven by genres: **1020 "Hit Movies"** and **1093 "Top 20 Movies"** (sample: 57 and 24 titles).
 - *In carousel* = any title of the group has genre 1020 or 1093.
-- *Add to carousel* (whole ProductGroup): for every product id in the group set `genres[1020] = true` and `sort_date` = today `yyyyMMdd000000`.
+- *Add to carousel* (whole ProductGroup): for every product id in the group set `genres[1020] = true` and `sort_date` = now (`yyyyMMddHHmmss`; the legacy app used `yyyyMMdd000000`, the time keeps same-day moves in order).
 - *Remove from carousel*: for every product id in the group remove genres 1020 and 1093 and restore `sort_date` = `release_date`.
-- Belongs with title editing (per title/group), not in the disc loop; candidate for Tools > DB maintenance too (e.g. clear the carousel).
+- *Move to front* (rewrite): `sort_date` = now on every product id of the group.
+- **Titles > Carousel** shows what the kiosk home screen cycles through while idle (`KioskProductView.GetCarouselProducts`, see `docs/kiosk-data-usage.md`): flagged movies in kiosk order (Hit Movies first, then Top 20; each by sort date desc, box office desc, name desc), numbered; the first 11 that are in stock are shown, the rest are standby. Titles the kiosk skips (no poster, marked new for sale, passed do-not-rent date) are greyed with the reason; a carousel genre set on a non-primary format only is flagged. Below: the New Releases (1000) titles the kiosk tops up from. If fewer than 9 qualify, the kiosk hides the carousel. Stock is only known on the kiosk, so the list shows what *can* show.
 
 ### Other
 - Legacy bugs to fix, not copy: format-suffix check used an undefined variable (DVD adds got a suffix); game `starring`/`directors` constants were passed as pre-formatted strings and re-quoted; type->format label map missed several types.

@@ -23,8 +23,10 @@ The app runs on a separate device against copies of the kiosk files (see `docs/w
 5. ~~Title editing~~ - **done**: Titles panel > Edit (editable fields only, every other field kept; group name; poster; do-not-rent date) and Add to / Remove from carousel (whole group, legacy rules).
 6. ~~Tools > DB maintenance~~ - **done**: Tools tab (Maintenance, Tables, Inventory). Each action counts first, then applies with a backup: clear stale thinning statuses, reset rental counts (scoped), clear carousel, clear do-not-rent dates, remove a field (protected tables and required fields refused), integrity check (re-encode, full table reads, kiosk parse rules, archive order, duplicate barcodes).
 
+7. ~~Workflow pass~~ - **done**: Titles grid is one row per title group with its formats (DVD / Blu-ray / 4K chips) and a group panel (format tabs, barcodes, Make label, Edit applies to every format by default); Titles > Carousel shows the kiosk's carousel order with Move to front / Remove / Add; Add discs redesigned as find -> look up -> disc steps (`docs/workflow.md`); TMDB / IGDB requests are async (the blocking client hung the app).
+
 ## Open
-- Run the TMDB / IGDB lookups against the live APIs with real keys (the build environment has no access to them).
+- Run the TMDB / IGDB lookups against the live APIs with real keys (the build environment has no access to them; the request flow is tested against a local mock via `RBTM_TMDB_URL` / `RBTM_TMDB_IMG` / `RBTM_IGDB_URL` / `RBTM_IGDB_IMG` / `RBTM_TWITCH_URL`).
 - First real session on copies of the kiosk files, then on the kiosk.
 
 ## UI decisions

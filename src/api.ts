@@ -198,6 +198,29 @@ export type CheckReport = {
   problems: string[];
 };
 
+export type FormatRef = { productId: number; productTypeId: number; typeName: string };
+export type GroupRow = {
+  key: string;
+  groupId: number | null;
+  productId: number;
+  name: string;
+  family: number;
+  formats: FormatRef[];
+  rating: string;
+  releaseDate: string;
+  studio: string;
+  genres: string;
+  genreIds: number[];
+  runningTime: string;
+  imageFile: string;
+  sortDate: string;
+  boxOfficeGross: number;
+  carousel: boolean;
+  carouselMismatch: boolean;
+  carouselBlockers: string[];
+};
+export type CarouselView = { flagged: GroupRow[]; fill: GroupRow[]; maxItems: number; minItems: number };
+
 export const api = {
   getSettings: () => invoke<Settings>("get_settings"),
   saveSettings: (settings: Settings) => invoke<Status>("save_settings", { settings }),
@@ -224,7 +247,10 @@ export const api = {
   createTitle: (spec: TitleSpec, posterPath: string | null) => invoke<PlanResult>("create_title", { spec, posterPath }),
   addFormat: (memberId: number, productTypeId: number) => invoke<PlanResult>("add_format", { memberId, productTypeId }),
   titleEditGet: (productId: number) => invoke<TitleEdit>("title_edit_get", { productId }),
-  titleUpdate: (edit: TitleEdit, posterPath: string | null) => invoke<TitleEdit>("title_update", { edit, posterPath }),
+  titleUpdate: (edit: TitleEdit, posterPath: string | null, allFormats: boolean) => invoke<TitleEdit>("title_update", { edit, posterPath, allFormats }),
+  titleGroups: () => invoke<GroupRow[]>("title_groups"),
+  carouselView: () => invoke<CarouselView>("carousel_view"),
+  carouselFront: (productId: number) => invoke<void>("carousel_front", { productId }),
   titleCarousel: (productId: number, add: boolean) => invoke<TitleEdit>("title_carousel", { productId, add }),
   posterPreview: (path: string) => invoke<string>("poster_preview", { path }),
   barcodeOptions: (productId: number) => invoke<BarcodeOptions>("barcode_options", { productId }),

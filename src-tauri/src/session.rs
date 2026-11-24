@@ -243,6 +243,7 @@ pub fn title_update(
     sessions: State<Sessions>,
     edit: catalog::TitleEdit,
     poster_path: Option<String>,
+    all_formats: bool,
 ) -> Res<catalog::TitleEdit> {
     let poster = match poster_path.filter(|p| !p.trim().is_empty()) {
         Some(p) => Some(catalog::poster_from_bytes(&std::fs::read(&p).map_err(|e| format!("poster: {e}"))?)?),
@@ -250,7 +251,7 @@ pub fn title_update(
     };
     let plan = {
         let st = state.read().map_err(err)?;
-        catalog::plan_edit_title(st.db.as_ref().ok_or("profile.data is not open")?, &edit, poster.as_ref())?
+        catalog::plan_edit_title(st.db.as_ref().ok_or("profile.data is not open")?, &edit, poster.as_ref(), all_formats)?
     };
     apply_plan(&app, &backups, &state, &sessions, &plan)?;
     title_edit_get(state, edit.product_id)
@@ -265,13 +266,35 @@ pub fn title_carousel(
     product_id: i64,
     add: bool,
 ) -> Res<catalog::TitleEdit> {
-    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let today = chrono::Local::now().format("%Y%m%d%H%M%S").to_string(); // time of day orders same-day moves
     let plan = {
         let st = state.read().map_err(err)?;
         catalog::plan_carousel(st.db.as_ref().ok_or("profile.data is not open")?, product_id, add, &today)?
     };
     apply_plan(&app, &backups, &state, &sessions, &plan)?;
     title_edit_get(state, product_id)
+}
+
+#[tauri::command(async)]
+pub fn title_groups(state: State<Shared>) -> Res<Vec<catalog::GroupRow>> {
+    let st = state.read().map_err(err)?;
+    Ok(catalog::group_rows(st.db.as_ref().ok_or("profile.data is not open")?))
+}
+
+#[tauri::command(async)]
+pub fn carousel_view(state: State<Shared>) -> Res<catalog::CarouselView> {
+    let st = state.read().map_err(err)?;
+    Ok(catalog::carousel_view(st.db.as_ref().ok_or("profile.data is not open")?))
+}
+
+#[tauri::command(async)]
+pub fn carousel_front(app: AppHandle, backups: State<Backups>, state: State<Shared>, sessions: State<Sessions>, product_id: i64) -> Res<()> {
+    let today = chrono::Local::now().format("%Y%m%d%H%M%S").to_string(); // time of day orders same-day moves
+    let plan = {
+        let st = state.read().map_err(err)?;
+        catalog::plan_carousel_front(st.db.as_ref().ok_or("profile.data is not open")?, product_id, &today)?
+    };
+    apply_plan(&app, &backups, &state, &sessions, &plan)
 }
 
 /// Poster preview (262x370 JPEG as a data URL) for a file the user picked.
