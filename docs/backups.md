@@ -63,9 +63,13 @@ Retention and the baseline full copy run in a background thread after each snaps
   - Before a write step's pages are written, their current contents and the old file length go to `profile.data.rbtm-journal`, which is synced. The pages are then written and synced, and the journal is deleted.
   - On the next open, `vistadb3::recover` puts the old pages back. The status bar reports "an interrupted change was rolled back".
   - A journal with a bad checksum was never completed, which means the file was not touched; it is discarded.
-- **inventory.data** (lands with roadmap item 2):
-  - New barcodes are kept in a persisted session list, and the app treats them as already present.
-  - At Finish they are merged into a new file in one pass. The new file's sort order and count are checked, then it is renamed over the old one.
+- **inventory.data** (`src-tauri/src/session.rs`, `plc_archive::rewrite`):
+  - New and reused barcodes are kept in `session.json` in the app data folder, and the app treats them as already present (next free barcode, barcode checks, barcode options).
+  - Finish writes a new file next to inventory.data (`inventory.data.rbtm-new`) in one pass of raw copies (about 1.6 s for the 25.8M-record sample). It then checks the record count, the sort order and that every edit reads back, and renames it over the old file. If any check fails, the old file is untouched.
+  - Finish refuses if inventory.data changed outside the app since the first edit was queued.
+  - After a crash or quit, the session file is still there. The next launch shows it as unfinished: Finish writes it, Discard drops the pending barcode changes.
+  - Finished and discarded sessions are kept in `sessions/<id>.json` as a change log.
+- **profile.data guards** (`src-tauri/src/profile_write.rs`): every write step checks that the file is writable and unchanged since the app opened it, takes the session's "before" snapshot, writes one journaled transaction, then reads every written row back through its index.
 
 ## UI (Settings > Backups)
 - The backups checkbox and the keep / GB fields. The fields are hidden when backups are off.

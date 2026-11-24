@@ -28,6 +28,8 @@ plc-archive = { path = "../crates/plc-archive" }
 rbrecord = { path = "../crates/rbrecord" }
 labels = { path = "../crates/labels" }
 snapstore = { path = "../crates/snapstore" }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
+sha1 = "0.10"
 tauri-plugin-dialog = "2"
 base64 = "0.22"
 chrono = "0.4"

@@ -1,5 +1,8 @@
 mod backups_cmd;
+pub mod catalog;
 mod data;
+mod profile_write;
+mod session;
 mod labels_cmd;
 mod settings;
 
@@ -14,6 +17,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(RwLock::new(data::AppState::default()))
         .manage(backups_cmd::Backups::default())
+        .manage(session::Sessions::default())
+        .manage(session::StartupSession::default())
         .setup(|app| {
             // open the data files remembered in settings
             let s = settings::load(app.handle());
@@ -49,6 +54,18 @@ pub fn run() {
             backups_cmd::backup_delete,
             backups_cmd::backup_verify,
             backups_cmd::backup_open_folder,
+            session::catalog_lookups,
+            session::title_group,
+            session::create_title,
+            session::add_format,
+            session::poster_preview,
+            session::barcode_options,
+            session::barcode_check,
+            session::session_get,
+            session::disc_add,
+            session::disc_remove,
+            session::session_finish,
+            session::session_discard,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

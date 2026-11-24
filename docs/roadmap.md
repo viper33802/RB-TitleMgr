@@ -15,9 +15,10 @@ The app runs on a separate device against copies of the kiosk files (see `docs/w
 
 ## Next (ordered for the primary workflow in docs/workflow.md)
 1. ~~VistaDB writer~~ - **done**: inserts + updates byte-identical to the engine (`crates/vistadb3`, `tests/writer_oracle.rs`).
-   ~~Backups~~ - **done**: deduplicated snapshots (`crates/snapstore`), page journal for crash safety (`vistadb3::apply_journaled` / `recover`), Settings > Backups. See `docs/backups.md`. Remaining: wire the write commands (they call `ensure_session_backup` + `apply_journaled`).
-2. **inventory.data writes in the app** - new barcodes kept in a persisted session list, merged into a new file at Finish (sort/count check, atomic rename); see `docs/backups.md`.
-3. **Add discs view** - the search -> resolve title (existing / add format / TMDB / IGDB) -> barcode -> sheet position loop, implementing the rules in `docs/workflow.md`.
+   ~~Backups~~ - **done**: deduplicated snapshots (`crates/snapstore`), page journal for crash safety (`vistadb3::apply_journaled` / `recover`), Settings > Backups. See `docs/backups.md`.
+   ~~profile.data writes in the app~~ - **done**: new movie / new game / add format to group (`src-tauri/src/catalog.rs`), journaled and verified (`profile_write.rs`); kiosk checks (date format, runtime, type and rating warnings). Results read correctly with the original VistaDB engine.
+2. ~~inventory.data writes in the app~~ - **done**: pending barcodes in `session.json`, written at Finish with `plc_archive::rewrite` (checked, atomic rename); see `docs/backups.md`.
+3. ~~Add discs view~~ - **done**: the search -> resolve title (existing / add format / new title) -> barcode -> sheet position loop, with Finish. New titles are entered by hand until step 4.
 4. **TMDB / IGDB clients** - search + detail fetch, poster resize to 262x370 JPEG.
 5. **Title editing** incl. the legacy carousel features (add/remove a group to "Hit Movies" 1020 / "Top 20 Movies" 1093, see `docs/workflow.md`).
 6. **Tools > DB maintenance** (below).

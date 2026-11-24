@@ -1,6 +1,7 @@
 import { AllCommunityModule, ModuleRegistry } from "ag-grid-community";
 import { useCallback, useEffect, useState } from "react";
-import { api, type Status, type TitleRow } from "./api";
+import { api, type SessionView, type Status, type TitleRow } from "./api";
+import AddDiscs from "./views/AddDiscs";
 import Inventory from "./views/Inventory";
 import Labels from "./views/Labels";
 import SettingsView from "./views/Settings";
@@ -10,17 +11,19 @@ import "./App.css";
 
 ModuleRegistry.registerModules([AllCommunityModule]);
 
-const TABS = ["Titles", "Labels", "Inventory", "Tables", "Settings"] as const;
+const TABS = ["Add discs", "Titles", "Labels", "Inventory", "Tables", "Settings"] as const;
 type Tab = (typeof TABS)[number];
 
 export type LabelRequest = { title: TitleRow; barcode?: string; seq: number };
 
 export default function App() {
-  const [tab, setTab] = useState<Tab>("Titles");
+  const [tab, setTab] = useState<Tab>("Add discs");
   const [status, setStatus] = useState<Status | null>(null);
   const [titles, setTitles] = useState<TitleRow[]>([]);
   const [titlesError, setTitlesError] = useState("");
   const [labelRequest, setLabelRequest] = useState<LabelRequest | null>(null);
+  const [session, setSession] = useState<SessionView | null>(null);
+  const [sheetVersion, setSheetVersion] = useState(0);
 
   const refresh = useCallback(() => api.status().then(setStatus).catch(console.error), []);
   useEffect(() => {
@@ -54,9 +57,21 @@ export default function App() {
             </button>
           ))}
         </nav>
-        <span className="readonly">data files read-only</span>
+        <span className="readonly">
+          {session?.active ? `session: ${session.newBarcodes + session.reusedBarcodes} barcode change(s) pending` : "no pending changes"}
+        </span>
       </header>
       <main>
+        <section className="view" style={show("Add discs")}>
+          <AddDiscs
+            profileOpen={profileOpen}
+            inventoryOpen={inventoryOpen}
+            titles={titles}
+            onDataChanged={refresh}
+            onSheetChanged={() => setSheetVersion((v) => v + 1)}
+            onSession={setSession}
+          />
+        </section>
         <section className="view" style={show("Titles")}>
           <Titles
             enabled={profileOpen}
@@ -70,7 +85,7 @@ export default function App() {
           />
         </section>
         <section className="view" style={show("Labels")}>
-          <Labels profileOpen={profileOpen} inventoryOpen={inventoryOpen} titles={titles} request={labelRequest} />
+          <Labels profileOpen={profileOpen} inventoryOpen={inventoryOpen} titles={titles} request={labelRequest} sheetVersion={sheetVersion} />
         </section>
         <section className="view" style={show("Inventory")}>
           <Inventory enabled={inventoryOpen} total={status?.inventoryRecords ?? 0} />

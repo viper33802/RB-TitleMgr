@@ -86,7 +86,7 @@ fn meta(state: &Shared) -> BTreeMap<String, String> {
     m
 }
 
-fn take(app: &AppHandle, b: &Backups, state: &Shared, kind: &str, note: &str, maintain: bool) -> CmdResult<Snapshot> {
+pub(crate) fn take(app: &AppHandle, b: &Backups, state: &Shared, kind: &str, note: &str, maintain: bool) -> CmdResult<Snapshot> {
     let s = settings::load(app);
     let src = sources(&s);
     if src.is_empty() {
@@ -126,7 +126,6 @@ fn maintain_in_background(app: &AppHandle, b: &Backups, s: BackupSettings) {
 
 /// Called by every command that changes a data file, before it writes. Takes the session's
 /// "before" snapshot once (if backups are enabled).
-#[allow(dead_code)] // write commands land with the Add discs workflow
 pub fn ensure_session_backup(app: &AppHandle, b: &Backups, state: &Shared) -> CmdResult<()> {
     if b.session_done.load(Ordering::SeqCst) {
         return Ok(());

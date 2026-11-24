@@ -1,0 +1,215 @@
+import { open } from "@tauri-apps/plugin-dialog";
+import { useMemo, useState } from "react";
+import { api, type Lookups, type PlanResult, type TitleSpec } from "../api";
+
+const MOVIE_TYPES = [1, 2, 19]; // DVD, Blu-ray, 4K UHD: the formats the movie id rules cover
+
+const list = (s: string) =>
+  s
+    .split(",")
+    .map((x) => x.trim())
+    .filter(Boolean);
+
+/** Manual entry of a new title (TMDB / IGDB lookup fills the same fields later). */
+export default function NewTitleForm({
+  lookups,
+  initialTitle,
+  initialTypeId,
+  onCreated,
+  onCancel,
+}: {
+  lookups: Lookups;
+  initialTitle: string;
+  initialTypeId: number | null;
+  onCreated: (r: PlanResult) => void;
+  onCancel: () => void;
+}) {
+  const initialFamily = lookups.types.find((t) => t.id === initialTypeId)?.family ?? 1;
+  const [family, setFamily] = useState(initialFamily);
+  const [typeId, setTypeId] = useState<number>(initialTypeId && (initialFamily !== 1 || MOVIE_TYPES.includes(initialTypeId)) ? initialTypeId : family === 1 ? 1 : 18);
+  const [title, setTitle] = useState(initialTitle);
+  const [releaseDate, setReleaseDate] = useState("");
+  const [ratingId, setRatingId] = useState<number | null>(null);
+  const [genres, setGenres] = useState<number[]>([]);
+  const [runningTime, setRunningTime] = useState("");
+  const [starring, setStarring] = useState("");
+  const [directors, setDirectors] = useState("");
+  const [studio, setStudio] = useState("");
+  const [gross, setGross] = useState("0");
+  const [description, setDescription] = useState("");
+  const [cc, setCc] = useState(false);
+  const [players, setPlayers] = useState("");
+  const [poster, setPoster] = useState<string | null>(null);
+  const [preview, setPreview] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+
+  const types = useMemo(
+    () => lookups.types.filter((t) => t.family === family && (family !== 1 || MOVIE_TYPES.includes(t.id))),
+    [lookups, family],
+  );
+  const ratings = useMemo(() => lookups.ratings.filter((r) => r.family === family), [lookups, family]);
+  const familyGenres = useMemo(() => lookups.genres.filter((g) => g.family === family), [lookups, family]);
+  const type = lookups.types.find((t) => t.id === typeId);
+  const rating = lookups.ratings.find((r) => r.id === ratingId);
+
+  const switchFamily = (f: number) => {
+    setFamily(f);
+    setTypeId(f === 1 ? 1 : 18);
+    setRatingId(null);
+    setGenres([]);
+  };
+
+  const pickPoster = async () => {
+    const p = await open({ title: "Poster image", filters: [{ name: "Images", extensions: ["jpg", "jpeg", "png", "webp", "gif", "bmp"] }] });
+    if (typeof p !== "string") return;
+    try {
+      setPreview(await api.posterPreview(p));
+      setPoster(p);
+    } catch (e) {
+      setMsg(String(e));
+    }
+  };
+
+  const runtimeOk = !runningTime.trim() || /^\d{1,2}:\d{2}$/.test(runningTime.trim());
+  const create = async () => {
+    if (ratingId == null) return setMsg("choose a rating");
+    if (!runtimeOk) return setMsg("runtime must be H:MM, e.g. 1:42");
+    const spec: TitleSpec = {
+      productTypeId: typeId,
+      title: title.trim(),
+      runningTime: runningTime.trim(),
+      starring: list(starring),
+      directors: list(directors),
+      ratingId,
+      description,
+      genres,
+      releaseDate,
+      studio,
+      boxOfficeGross: Number(gross) || 0,
+      closedCaptioned: cc,
+      numberOfPlayersText: players,
+    };
+    setBusy(true);
+    setMsg("");
+    try {
+      onCreated(await api.createTitle(spec, poster));
+    } catch (e) {
+      setMsg(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const movie = family === 1;
+  return (
+    <div className="new-title">
+      <div className="toolbar flat">
+        <strong>New title</strong>
+        <label>
+          <input type="radio" checked={movie} onChange={() => switchFamily(1)} /> Movie
+        </label>
+        <label>
+          <input type="radio" checked={!movie} onChange={() => switchFamily(2)} /> Game
+        </label>
+      </div>
+      <label className="row">
+        <span>Title</span>
+        <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={movie ? "without format, e.g. Dune" : "without platform"} />
+      </label>
+      <label className="row">
+        <span>{movie ? "Format" : "Platform"}</span>
+        <select value={typeId} onChange={(e) => setTypeId(Number(e.target.value))}>
+          {types.map((t) => (
+            <option key={t.id} value={t.id}>
+              {t.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      {type?.warning && <p className="warn note">{type.warning}</p>}
+      <label className="row">
+        <span>Released</span>
+        <input type="date" value={releaseDate} onChange={(e) => setReleaseDate(e.target.value)} />
+      </label>
+      <label className="row">
+        <span>Rating</span>
+        <select value={ratingId ?? ""} onChange={(e) => setRatingId(e.target.value ? Number(e.target.value) : null)}>
+          <option value="">choose...</option>
+          {ratings.map((r) => (
+            <option key={r.id} value={r.id}>
+              {r.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      {rating?.warning && <p className="warn note">{rating.warning}</p>}
+      <div className="row top">
+        <span>Genres</span>
+        <div className="genre-grid">
+          {familyGenres.map((g) => (
+            <label key={g.id} className={g.id === 1020 || g.id === 1093 ? "muted" : ""} title={g.id === 1020 || g.id === 1093 ? "carousel genre" : ""}>
+              <input
+                type="checkbox"
+                checked={genres.includes(g.id)}
+                onChange={(e) => setGenres(e.target.checked ? [...genres, g.id] : genres.filter((x) => x !== g.id))}
+              />
+              {g.name}
+            </label>
+          ))}
+        </div>
+      </div>
+      {movie && (
+        <>
+          <label className="row">
+            <span>Runtime</span>
+            <input value={runningTime} onChange={(e) => setRunningTime(e.target.value)} placeholder="H:MM" className={runtimeOk ? "" : "bad"} />
+          </label>
+          <label className="row">
+            <span>Starring</span>
+            <input value={starring} onChange={(e) => setStarring(e.target.value)} placeholder="comma separated, up to 3" />
+          </label>
+          <label className="row">
+            <span>Directors</span>
+            <input value={directors} onChange={(e) => setDirectors(e.target.value)} placeholder="comma separated" />
+          </label>
+          <label className="row">
+            <span>Studio</span>
+            <input value={studio} onChange={(e) => setStudio(e.target.value)} />
+          </label>
+          <label className="row">
+            <span>Box office</span>
+            <input value={gross} onChange={(e) => setGross(e.target.value)} placeholder="millions" />
+            <label className="inline">
+              <input type="checkbox" checked={cc} onChange={(e) => setCc(e.target.checked)} /> CC
+            </label>
+          </label>
+        </>
+      )}
+      {!movie && (
+        <label className="row">
+          <span>Players</span>
+          <input value={players} onChange={(e) => setPlayers(e.target.value)} placeholder="e.g. 1-4 Players" />
+        </label>
+      )}
+      <label className="row top">
+        <span>Description</span>
+        <textarea rows={4} value={description} onChange={(e) => setDescription(e.target.value)} />
+      </label>
+      <div className="row">
+        <span>Poster</span>
+        <button onClick={pickPoster}>Choose image...</button>
+        {preview && <img className="poster-thumb" src={preview} alt="" />}
+      </div>
+      <div className="toolbar flat">
+        <button className="primary" onClick={create} disabled={busy || !title.trim() || !releaseDate || ratingId == null}>
+          {busy ? "Creating..." : "Create title"}
+        </button>
+        <button onClick={onCancel} disabled={busy}>
+          Cancel
+        </button>
+      </div>
+      {msg && <p className="error note">{msg}</p>}
+    </div>
+  );
+}

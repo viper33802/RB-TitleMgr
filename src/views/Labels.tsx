@@ -10,11 +10,13 @@ export default function Labels({
   inventoryOpen,
   titles,
   request,
+  sheetVersion,
 }: {
   profileOpen: boolean;
   inventoryOpen: boolean;
   titles: TitleRow[];
   request: LabelRequest | null;
+  sheetVersion: number;
 }) {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [draft, setDraft] = useState<LabelSettings | null>(null); // layout being edited
@@ -36,8 +38,11 @@ export default function Labels({
       setSettings(s);
       setDraft(s.labels);
     });
-    api.sheetGet().then(setSheet);
   }, []);
+  // the Add discs view edits the same sheet
+  useEffect(() => {
+    api.sheetGet().then(setSheet);
+  }, [sheetVersion]);
   // "Make label" from the Titles tab (optionally with one of the title's barcodes)
   useEffect(() => {
     if (!request) return;

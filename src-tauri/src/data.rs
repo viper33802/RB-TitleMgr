@@ -1,5 +1,5 @@
-//! Read-only data access for the UI: opens profile.data / inventory.data and exposes
-//! Tauri commands. Writes come later, once the VistaDB writer exists.
+//! Data access for the UI: opens profile.data / inventory.data and exposes the read commands.
+//! Writes go through `profile_write` (profile.data) and `session` (inventory.data).
 
 use std::{collections::HashMap, sync::RwLock};
 
@@ -14,18 +14,47 @@ use crate::settings::{self, Settings};
 
 #[derive(Default)]
 pub struct AppState {
-    db: Option<Database>,
-    inv: Option<Archive>,
+    pub(crate) db: Option<Database>,
+    pub(crate) inv: Option<Archive>,
     /// ProductCatalog id -> long_name, for labelling inventory rows
-    title_names: HashMap<u32, String>,
-    errors: Vec<String>,
+    pub(crate) title_names: HashMap<u32, String>,
+    pub(crate) errors: Vec<String>,
+    /// Size + modification time when the app opened (or last wrote) each file; a write refuses
+    /// to run if the file changed outside the app in between.
+    pub(crate) profile_fp: Option<Fingerprint>,
+    pub(crate) inv_fp: Option<Fingerprint>,
 }
 
 pub type Shared = RwLock<AppState>;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Fingerprint {
+    pub len: u64,
+    pub mtime_ns: u128,
+}
+
+pub fn fingerprint(path: &str) -> Option<Fingerprint> {
+    let m = std::fs::metadata(path).ok()?;
+    let mtime_ns = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
+    Some(Fingerprint { len: m.len(), mtime_ns })
+}
+
 impl AppState {
     pub fn inventory(&self) -> Option<&Archive> {
         self.inv.as_ref()
+    }
+
+    pub(crate) fn load_title_names(&mut self) {
+        self.title_names = self
+            .db
+            .as_ref()
+            .map(|db| {
+                records(db, "ProductCatalog")
+                    .into_iter()
+                    .filter_map(|(k, r)| Some((k.parse().ok()?, r.get("long_name").map(RV::display).unwrap_or_default())))
+                    .collect()
+            })
+            .unwrap_or_default();
     }
 }
 
@@ -78,6 +107,8 @@ pub fn open_from_settings(st: &mut AppState, s: &Settings) {
     st.db = None;
     st.inv = None;
     st.title_names.clear();
+    st.profile_fp = None;
+    st.inv_fp = None;
     if !s.profile_path.is_empty() {
         // roll back a change that was interrupted by a crash or power loss
         match vistadb3::recover(&s.profile_path) {
@@ -87,18 +118,19 @@ pub fn open_from_settings(st: &mut AppState, s: &Settings) {
         }
         match Database::open(&s.profile_path) {
             Ok(db) => {
-                st.title_names = records(&db, "ProductCatalog")
-                    .into_iter()
-                    .filter_map(|(k, r)| Some((k.parse().ok()?, r.get("long_name").map(RV::display).unwrap_or_default())))
-                    .collect();
                 st.db = Some(db);
+                st.load_title_names();
+                st.profile_fp = fingerprint(&s.profile_path);
             }
             Err(e) => st.errors.push(format!("profile.data: {e}")),
         }
     }
     if !s.inventory_path.is_empty() {
         match Archive::open(&s.inventory_path) {
-            Ok(a) => st.inv = Some(a),
+            Ok(a) => {
+                st.inv = Some(a);
+                st.inv_fp = fingerprint(&s.inventory_path);
+            }
             Err(e) => st.errors.push(format!("inventory.data: {e}")),
         }
     }
@@ -194,7 +226,7 @@ pub struct TitleRow {
     closed_captioned: Option<bool>,
 }
 
-fn records(db: &Database, table: &str) -> Vec<(String, Rec)> {
+pub(crate) fn records(db: &Database, table: &str) -> Vec<(String, Rec)> {
     let Some(t) = db.table(table) else { return Vec::new() };
     db.scan(t)
         .filter_map(|r| r.ok())

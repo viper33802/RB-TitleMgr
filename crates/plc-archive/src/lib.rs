@@ -403,6 +403,79 @@ pub fn remove(path: impl AsRef<Path>, barcode: &str) -> Result<u64> {
     Ok(at)
 }
 
+/// Result of [`rewrite`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct RewriteReport {
+    pub inserted: u64,
+    pub updated: u64,
+    pub records: u64,
+}
+
+/// Write a copy of `src` to `dst` with `upserts` applied: a barcode that exists has every
+/// matching record replaced (Redbox files contain a few exact duplicates); a new barcode is
+/// inserted in sort order. One sequential pass of raw copies, so a 25.8M-record archive takes
+/// about as long as copying the file. `dst` is created or truncated and synced; the caller
+/// verifies it and renames it over `src`. Later upserts for the same barcode win.
+pub fn rewrite(src: impl AsRef<Path>, dst: impl AsRef<Path>, upserts: &[Inventory]) -> Result<RewriteReport> {
+    let a = Archive::open(&src)?;
+    let n = a.len();
+    let mut last: std::collections::BTreeMap<&str, &Inventory> = std::collections::BTreeMap::new();
+    for u in upserts {
+        last.insert(u.barcode.as_str(), u);
+    }
+    let mut inserts: Vec<(u64, [u8; RECORD_LEN])> = Vec::new();
+    let mut updates: Vec<(u64, [u8; RECORD_LEN])> = Vec::new();
+    for (b, u) in &last {
+        let rec = u.encode()?;
+        match a.search(b) {
+            Ok(i) => {
+                let mut lo = i;
+                while lo > 0 && a.barcode_cmp(lo - 1, b) == Ordering::Equal {
+                    lo -= 1;
+                }
+                let mut hi = i + 1;
+                while hi < n && a.barcode_cmp(hi, b) == Ordering::Equal {
+                    hi += 1;
+                }
+                updates.extend((lo..hi).map(|j| (j, rec)));
+            }
+            Err(at) => inserts.push((at, rec)),
+        }
+    }
+    // BTreeMap order = barcode order, so inserts at the same position are already sorted
+    inserts.sort_by_key(|x| x.0);
+    updates.sort_by_key(|x| x.0);
+    let off = |i: u64| HEADER_LEN + i as usize * RECORD_LEN;
+    let file = File::create(&dst)?;
+    let mut w = std::io::BufWriter::with_capacity(8 << 20, file);
+    w.write_all(&a.map[..HEADER_LEN])?;
+    let (mut ins, mut upd) = (inserts.iter().peekable(), updates.iter().peekable());
+    let mut i = 0u64;
+    loop {
+        let next_ins = ins.peek().map(|x| x.0).unwrap_or(u64::MAX);
+        let next_upd = upd.peek().map(|x| x.0).unwrap_or(u64::MAX);
+        let stop = next_ins.min(next_upd).min(n);
+        if stop > i {
+            w.write_all(&a.map[off(i)..off(stop)])?;
+            i = stop;
+        }
+        if next_ins == i {
+            w.write_all(&ins.next().unwrap().1)?;
+            continue;
+        }
+        if i == n {
+            break;
+        }
+        if next_upd == i {
+            w.write_all(&upd.next().unwrap().1)?;
+            i += 1;
+        }
+    }
+    let f = w.into_inner().map_err(|e| Error::Io(e.into_error()))?;
+    f.sync_all()?;
+    Ok(RewriteReport { inserted: inserts.len() as u64, updated: updates.len() as u64, records: n + inserts.len() as u64 })
+}
+
 /// Create an empty archive (header only), like `Archive.Create`.
 pub fn create(path: impl AsRef<Path>, origin_machine: &str, created_on_utc: &str) -> Result<()> {
     let mut h = vec![0u8; HEADER_LEN];
@@ -423,6 +496,40 @@ mod tests {
 
     fn inv(b: &str, t: u32) -> Inventory {
         Inventory { barcode: b.into(), title_id: t, code: StatusCode::Known, total_rental_count: 0 }
+    }
+
+    #[test]
+    fn rewrite_upserts() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("inv.data");
+        create(&p, "TESTBOX", "20261123000000").unwrap();
+        for (b, t) in [("0100", 1), ("0200", 2), ("0200", 2), ("0300", 3)] {
+            // duplicate 0200 like Redbox's own files (insert refuses duplicates, so append raw)
+            let mut f = OpenOptions::new().append(true).open(&p).unwrap();
+            f.write_all(&inv(b, t).encode().unwrap()).unwrap();
+        }
+        let out = dir.path().join("out.data");
+        let edits = [
+            inv("0050", 9),                                                    // before the first
+            inv("0250", 8),                                                    // middle
+            inv("0400", 7),                                                    // after the last
+            Inventory { code: StatusCode::Known, total_rental_count: 0, ..inv("0200", 5) }, // dup update
+            inv("0100", 6),
+            inv("0100", 4),                                                    // last one wins
+        ];
+        let r = rewrite(&p, &out, &edits).unwrap();
+        assert_eq!(r, RewriteReport { inserted: 3, updated: 3, records: 7 });
+        let a = Archive::open(&out).unwrap();
+        let got: Vec<(String, u32)> = a.range(0, 10).into_iter().map(|x| (x.barcode, x.title_id)).collect();
+        let want: Vec<(String, u32)> =
+            [("0050", 9), ("0100", 4), ("0200", 5), ("0200", 5), ("0250", 8), ("0300", 3), ("0400", 7)].iter().map(|(b, t)| (b.to_string(), *t)).collect();
+        assert_eq!(got, want);
+        assert_eq!(a.verify_sorted(), Ok(vec![3]));
+        assert_eq!(a.header().origin_machine, "TESTBOX");
+        // no edits = identical copy
+        let same = dir.path().join("same.data");
+        rewrite(&p, &same, &[]).unwrap();
+        assert_eq!(std::fs::read(&p).unwrap(), std::fs::read(&same).unwrap());
     }
 
     #[test]

@@ -90,6 +90,58 @@ export type InvRow = { index: number; barcode: string; titleId: number; title: s
 export type InvSearch = { rows: InvRow[]; total: number; titles: number };
 export type InvFind = { found: InvRow | null; position: number };
 
+export type Choice = { id: number; name: string; family: number; warning: string | null };
+export type Lookups = { types: Choice[]; ratings: Choice[]; genres: Choice[] };
+export type GroupMember = { productId: number; longName: string; productTypeId: number };
+export type TitleGroup = { groupId: number | null; groupName: string; members: GroupMember[] };
+export type PlanResult = { productId: number; groupId: number | null; longName: string; summary: string };
+export type TitleSpec = {
+  productTypeId: number;
+  title: string;
+  runningTime: string;
+  starring: string[];
+  directors: string[];
+  ratingId: number;
+  description: string;
+  genres: number[];
+  releaseDate: string;
+  studio: string;
+  boxOfficeGross: number;
+  closedCaptioned: boolean;
+  numberOfPlayersText: string;
+};
+export type BarcodeOption = { barcode: string; status: string; rentals: number; suitable: boolean; note: string };
+export type BarcodeOptions = { options: BarcodeOption[]; nextFree: string | null };
+export type BarcodeCheck = { state: "new" | "same" | "other" | "invalid"; message: string };
+export type InvEdit = {
+  barcode: string;
+  titleId: number;
+  title: string;
+  kind: "new" | "reuse";
+  previous: { titleId: number; status: string; rentals: number } | null;
+  position: number;
+};
+export type LogEntry = { time: string; text: string };
+export type SessionView = {
+  active: boolean;
+  started: string;
+  newBarcodes: number;
+  reusedBarcodes: number;
+  edits: InvEdit[];
+  log: LogEntry[];
+  fromEarlierRun: boolean;
+  filesChanged: boolean;
+};
+export type DiscResult = { sheet: Label[]; session: SessionView; message: string };
+export type FinishReport = {
+  newBarcodes: number;
+  reusedBarcodes: number;
+  inventoryRecords: number;
+  log: LogEntry[];
+  backup: string | null;
+  warnings: string[];
+};
+
 export const api = {
   getSettings: () => invoke<Settings>("get_settings"),
   saveSettings: (settings: Settings) => invoke<Status>("save_settings", { settings }),
@@ -111,6 +163,19 @@ export const api = {
   labelModules: (barcode: string) => invoke<boolean[][] | null>("label_modules", { barcode }),
   titleCode: (title: string) => invoke<string>("title_code", { title }),
   nextFreeBarcode: (start: string) => invoke<string>("next_free_barcode", { start }),
+  catalogLookups: () => invoke<Lookups>("catalog_lookups"),
+  titleGroup: (productId: number) => invoke<TitleGroup>("title_group", { productId }),
+  createTitle: (spec: TitleSpec, posterPath: string | null) => invoke<PlanResult>("create_title", { spec, posterPath }),
+  addFormat: (memberId: number, productTypeId: number) => invoke<PlanResult>("add_format", { memberId, productTypeId }),
+  posterPreview: (path: string) => invoke<string>("poster_preview", { path }),
+  barcodeOptions: (productId: number) => invoke<BarcodeOptions>("barcode_options", { productId }),
+  barcodeCheck: (barcode: string, productId: number) => invoke<BarcodeCheck>("barcode_check", { barcode, productId }),
+  sessionGet: () => invoke<SessionView>("session_get"),
+  discAdd: (productId: number, barcode: string, position: number, formatId: number) =>
+    invoke<DiscResult>("disc_add", { productId, barcode, position, formatId }),
+  discRemove: (position: number) => invoke<DiscResult>("disc_remove", { position }),
+  sessionFinish: () => invoke<FinishReport>("session_finish"),
+  sessionDiscard: () => invoke<SessionView>("session_discard"),
   backupsStatus: () => invoke<BackupStatus>("backups_status"),
   backupsSaveSettings: (backups: BackupSettings) => invoke<BackupStatus>("backups_save_settings", { backups }),
   backupNow: () => invoke<Snapshot>("backup_now"),

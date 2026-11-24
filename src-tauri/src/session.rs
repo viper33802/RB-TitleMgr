@@ -1,0 +1,645 @@
+//! The disc-labelling session (docs/workflow.md): title commands, barcode choice, labels, and
+//! the inventory.data changes, which are **held in `session.json`** and written in one pass at
+//! Finish (docs/backups.md):
+//!
+//! * new barcodes and reused barcodes are pending edits; the app treats them as already present
+//!   (next free barcode, "in use" checks, barcode options);
+//! * Finish writes a new inventory.data with all edits (`plc_archive::rewrite`), checks it,
+//!   renames it over the old file, then takes the "after" backup snapshot;
+//! * the session file survives a crash, so pending edits are offered again on the next launch.
+
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    sync::Mutex,
+};
+
+use plc_archive::{Archive, Inventory, StatusCode};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager, State};
+
+use crate::{
+    backups_cmd::{ensure_session_backup, take, Backups},
+    catalog::{self, Lookups, PlanResult, TitleSpec},
+    data::{fingerprint, Fingerprint, Shared},
+    labels_cmd::{load_sheet, save_sheet},
+    profile_write::{apply_plan, check_writable},
+    settings,
+};
+
+type Res<T> = Result<T, String>;
+
+fn err<E: std::fmt::Display>(e: E) -> String {
+    e.to_string()
+}
+
+// ------------------------------------------------------------------ session file
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Previous {
+    pub title_id: u32,
+    pub status: String,
+    pub rentals: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InvEdit {
+    pub barcode: String,
+    pub title_id: u32,
+    pub title: String,
+    /// "new" (not in inventory.data) or "reuse" (existing record rewritten: title, Known, 0)
+    pub kind: String,
+    pub previous: Option<Previous>,
+    /// Sheet position of the label this edit belongs to.
+    pub position: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogEntry {
+    pub time: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Session {
+    pub id: String,
+    pub started: String,
+    pub profile_path: String,
+    pub inventory_path: String,
+    /// inventory.data as it was when the first edit was queued; Finish refuses if it changed.
+    pub inventory_fp: Option<Fingerprint>,
+    pub edits: Vec<InvEdit>,
+    pub log: Vec<LogEntry>,
+}
+
+#[derive(Default)]
+pub struct Sessions(Mutex<Option<Session>>);
+
+fn now() -> String {
+    chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string()
+}
+
+fn data_dir(app: &AppHandle) -> Res<PathBuf> {
+    let d = app.path().app_data_dir().map_err(err)?;
+    std::fs::create_dir_all(&d).map_err(err)?;
+    Ok(d)
+}
+
+fn session_file(app: &AppHandle) -> Res<PathBuf> {
+    Ok(data_dir(app)?.join("session.json"))
+}
+
+fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> Res<()> {
+    use std::io::Write;
+    let tmp = path.with_extension("json.tmp");
+    let mut f = std::fs::File::create(&tmp).map_err(err)?;
+    f.write_all(bytes).map_err(err)?;
+    f.sync_all().map_err(err)?;
+    std::fs::rename(&tmp, path).map_err(err)
+}
+
+/// Runs `f` on the current session (loaded from disk, created if missing) and saves it.
+fn with_session<T>(app: &AppHandle, sessions: &Sessions, f: impl FnOnce(&mut Session) -> Res<T>) -> Res<T> {
+    let mut g = sessions.0.lock().map_err(err)?;
+    if g.is_none() {
+        let file = session_file(app)?;
+        *g = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok());
+    }
+    if g.is_none() {
+        let s = settings::load(app);
+        *g = Some(Session {
+            id: chrono::Local::now().format("%Y%m%d-%H%M%S").to_string(),
+            started: now(),
+            profile_path: s.profile_path,
+            inventory_path: s.inventory_path,
+            inventory_fp: None,
+            edits: Vec::new(),
+            log: Vec::new(),
+        });
+    }
+    let s = g.as_mut().unwrap();
+    let out = f(s)?;
+    write_atomic(&session_file(app)?, &serde_json::to_vec_pretty(s).map_err(err)?)?;
+    Ok(out)
+}
+
+fn peek_session(app: &AppHandle, sessions: &Sessions) -> Res<Option<Session>> {
+    let mut g = sessions.0.lock().map_err(err)?;
+    if g.is_none() {
+        *g = std::fs::read(session_file(app)?).ok().and_then(|b| serde_json::from_slice(&b).ok());
+    }
+    Ok(g.clone())
+}
+
+pub(crate) fn log(app: &AppHandle, sessions: &Sessions, text: &str) -> Res<()> {
+    with_session(app, sessions, |s| {
+        s.log.push(LogEntry { time: now(), text: text.to_string() });
+        Ok(())
+    })
+}
+
+// ------------------------------------------------------------------ title commands
+
+#[tauri::command(async)]
+pub fn catalog_lookups(state: State<Shared>) -> Res<Lookups> {
+    let st = state.read().map_err(err)?;
+    Ok(catalog::lookups(st.db.as_ref().ok_or("profile.data is not open")?))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupMember {
+    product_id: i64,
+    long_name: String,
+    product_type_id: i64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TitleGroup {
+    group_id: Option<i64>,
+    group_name: String,
+    members: Vec<GroupMember>,
+}
+
+/// The title's rollup group and its formats (what "add format to group" works from).
+#[tauri::command(async)]
+pub fn title_group(state: State<Shared>, product_id: i64) -> Res<TitleGroup> {
+    let st = state.read().map_err(err)?;
+    let db = st.db.as_ref().ok_or("profile.data is not open")?;
+    let member = |id: i64| -> Res<Option<GroupMember>> {
+        Ok(catalog::record(db, "ProductCatalog", &id.to_string())?.map(|r| GroupMember {
+            product_id: id,
+            long_name: r.get("long_name").map(rbrecord::Value::display).unwrap_or_default(),
+            product_type_id: r.get("product_type_id").and_then(rbrecord::Value::as_i64).unwrap_or(0),
+        }))
+    };
+    match catalog::rollup_group(db, product_id) {
+        Some((gid, g)) => {
+            let ids: Vec<i64> = g.get("product_id_list").and_then(rbrecord::Value::as_table).map(|t| t.list().filter_map(rbrecord::Value::as_i64).collect()).unwrap_or_default();
+            let mut members = Vec::new();
+            for id in ids {
+                members.extend(member(id)?);
+            }
+            Ok(TitleGroup { group_id: Some(gid), group_name: g.get("product_group_name").map(rbrecord::Value::display).unwrap_or_default(), members })
+        }
+        None => Ok(TitleGroup { group_id: None, group_name: String::new(), members: member(product_id)?.into_iter().collect() }),
+    }
+}
+
+#[tauri::command(async)]
+pub fn create_title(
+    app: AppHandle,
+    backups: State<Backups>,
+    state: State<Shared>,
+    sessions: State<Sessions>,
+    spec: TitleSpec,
+    poster_path: Option<String>,
+) -> Res<PlanResult> {
+    let poster = match poster_path.filter(|p| !p.trim().is_empty()) {
+        Some(p) => Some(catalog::poster_from_bytes(&std::fs::read(&p).map_err(|e| format!("poster: {e}"))?)?),
+        None => None,
+    };
+    let plan = {
+        let st = state.read().map_err(err)?;
+        catalog::plan_new_title(st.db.as_ref().ok_or("profile.data is not open")?, &spec, poster.as_ref())?
+    };
+    apply_plan(&app, &backups, &state, &sessions, &plan)?;
+    Ok(plan.result)
+}
+
+#[tauri::command(async)]
+pub fn add_format(
+    app: AppHandle,
+    backups: State<Backups>,
+    state: State<Shared>,
+    sessions: State<Sessions>,
+    member_id: i64,
+    product_type_id: i64,
+) -> Res<PlanResult> {
+    let plan = {
+        let st = state.read().map_err(err)?;
+        catalog::plan_add_format(st.db.as_ref().ok_or("profile.data is not open")?, member_id, product_type_id)?
+    };
+    apply_plan(&app, &backups, &state, &sessions, &plan)?;
+    Ok(plan.result)
+}
+
+/// Poster preview (262x370 JPEG as a data URL) for a file the user picked.
+#[tauri::command(async)]
+pub fn poster_preview(path: String) -> Res<String> {
+    use base64::Engine;
+    let p = catalog::poster_from_bytes(&std::fs::read(&path).map_err(err)?)?;
+    Ok(format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(&p.jpeg)))
+}
+
+// ------------------------------------------------------------------ barcodes
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BarcodeOption {
+    barcode: String,
+    status: String,
+    rentals: u32,
+    /// Known, not on the sheet, not used in this session
+    suitable: bool,
+    note: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BarcodeOptions {
+    options: Vec<BarcodeOption>,
+    next_free: Option<String>,
+}
+
+fn sheet_barcodes(app: &AppHandle) -> HashSet<String> {
+    load_sheet(app).into_iter().map(|l| l.barcode).collect()
+}
+
+fn pending(app: &AppHandle, sessions: &Sessions) -> Res<HashMap<String, InvEdit>> {
+    Ok(peek_session(app, sessions)?.map(|s| s.edits.into_iter().map(|e| (e.barcode.clone(), e)).collect()).unwrap_or_default())
+}
+
+/// Next barcode >= start that is free in inventory.data, not pending and not on the sheet.
+fn next_free(inv: &Archive, start: &str, taken: &HashSet<String>) -> Res<String> {
+    let mut b = inv.next_free_barcode(start.trim()).map_err(err)?;
+    while taken.contains(&b) {
+        let width = b.len();
+        let n = b.parse::<u64>().map_err(err)? + 1;
+        b = inv.next_free_barcode(&format!("{n:0width$}")).map_err(err)?;
+    }
+    Ok(b)
+}
+
+/// The title's existing barcodes (suitable ones first, lowest rental count first) and the next
+/// free new barcode. Pending session edits count as already written.
+#[tauri::command(async)]
+pub fn barcode_options(app: AppHandle, state: State<Shared>, sessions: State<Sessions>, product_id: u32) -> Res<BarcodeOptions> {
+    let st = state.read().map_err(err)?;
+    let inv = st.inventory().ok_or("inventory.data is not open")?;
+    let edits = pending(&app, &sessions)?;
+    let on_sheet = sheet_barcodes(&app);
+    let mut options: Vec<BarcodeOption> = inv
+        .find_by_title(product_id)
+        .into_iter()
+        .filter(|(_, r)| edits.get(&r.barcode).is_none_or(|e| e.title_id == product_id))
+        .map(|(_, r)| {
+            let used = edits.contains_key(&r.barcode) || on_sheet.contains(&r.barcode);
+            let suitable = r.code == StatusCode::Known && !used;
+            let note = if edits.contains_key(&r.barcode) {
+                "used in this session".to_string()
+            } else if on_sheet.contains(&r.barcode) {
+                "on the sheet".to_string()
+            } else {
+                String::new()
+            };
+            BarcodeOption { barcode: r.barcode, status: r.code.name().to_string(), rentals: r.total_rental_count, suitable, note }
+        })
+        .collect();
+    // barcodes reassigned to this title earlier in the session
+    for e in edits.values().filter(|e| e.title_id == product_id) {
+        if !options.iter().any(|o| o.barcode == e.barcode) {
+            options.push(BarcodeOption { barcode: e.barcode.clone(), status: "Known".into(), rentals: 0, suitable: false, note: "used in this session".into() });
+        }
+    }
+    options.sort_by(|a, b| b.suitable.cmp(&a.suitable).then(a.rentals.cmp(&b.rentals)).then(a.barcode.cmp(&b.barcode)));
+    let start = settings::load(&app).labels.barcode_start;
+    let taken: HashSet<String> = edits.keys().cloned().chain(on_sheet).collect();
+    let next_free = next_free(inv, if start.trim().is_empty() { "200000000" } else { &start }, &taken).ok();
+    Ok(BarcodeOptions { options, next_free })
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BarcodeCheck {
+    /// "new" | "same" (this title) | "other" (another title: reuse reassigns it) | "invalid"
+    state: String,
+    message: String,
+}
+
+#[tauri::command(async)]
+pub fn barcode_check(app: AppHandle, state: State<Shared>, sessions: State<Sessions>, barcode: String, product_id: u32) -> Res<BarcodeCheck> {
+    let b = barcode.trim();
+    if labels::validate_barcode(b).is_err() {
+        return Ok(BarcodeCheck { state: "invalid".into(), message: "1-10 digits".into() });
+    }
+    if sheet_barcodes(&app).contains(b) {
+        return Ok(BarcodeCheck { state: "invalid".into(), message: "already on the sheet".into() });
+    }
+    if let Some(e) = pending(&app, &sessions)?.get(b) {
+        return Ok(BarcodeCheck { state: "invalid".into(), message: format!("already used in this session for {}", e.title) });
+    }
+    let st = state.read().map_err(err)?;
+    let inv = st.inventory().ok_or("inventory.data is not open")?;
+    Ok(match inv.find(b) {
+        None => BarcodeCheck { state: "new".into(), message: "new barcode".into() },
+        Some((_, r)) if r.title_id == product_id => {
+            BarcodeCheck { state: "same".into(), message: format!("this title's barcode ({}, {} rentals)", r.code.name(), r.total_rental_count) }
+        }
+        Some((_, r)) => {
+            let t = st.title_names.get(&r.title_id).cloned().unwrap_or_default();
+            BarcodeCheck { state: "other".into(), message: format!("belongs to {} {t} ({}); adding it reassigns the barcode", r.title_id, r.code.name()) }
+        }
+    })
+}
+
+// ------------------------------------------------------------------ discs
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionView {
+    active: bool,
+    started: String,
+    new_barcodes: usize,
+    reused_barcodes: usize,
+    edits: Vec<InvEdit>,
+    log: Vec<LogEntry>,
+    /// The session was left unfinished by an earlier run of the app.
+    from_earlier_run: bool,
+    /// The selected files differ from the ones the session was started with.
+    files_changed: bool,
+}
+
+fn view(app: &AppHandle, s: Option<Session>, earlier: bool) -> SessionView {
+    let set = settings::load(app);
+    match s {
+        Some(s) => SessionView {
+            active: true,
+            new_barcodes: s.edits.iter().filter(|e| e.kind == "new").count(),
+            reused_barcodes: s.edits.iter().filter(|e| e.kind == "reuse").count(),
+            files_changed: s.profile_path != set.profile_path || s.inventory_path != set.inventory_path,
+            started: s.started,
+            edits: s.edits,
+            log: s.log,
+            from_earlier_run: earlier,
+        },
+        None => SessionView {
+            active: false,
+            started: String::new(),
+            new_barcodes: 0,
+            reused_barcodes: 0,
+            edits: Vec::new(),
+            log: Vec::new(),
+            from_earlier_run: false,
+            files_changed: false,
+        },
+    }
+}
+
+/// Set once per app run: whether a session file existed when the app started.
+#[derive(Default)]
+pub struct StartupSession(pub Mutex<Option<bool>>);
+
+#[tauri::command(async)]
+pub fn session_get(app: AppHandle, sessions: State<Sessions>, startup: State<StartupSession>) -> Res<SessionView> {
+    let s = peek_session(&app, &sessions)?;
+    let earlier = {
+        let mut g = startup.0.lock().map_err(err)?;
+        *g.get_or_insert(s.as_ref().is_some_and(|s| !s.edits.is_empty() || !s.log.is_empty()))
+    };
+    Ok(view(&app, s, earlier))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscResult {
+    sheet: Vec<labels::Label>,
+    session: SessionView,
+    message: String,
+}
+
+/// Put a disc's label on the sheet and queue its inventory.data change (if any).
+#[tauri::command(async)]
+pub fn disc_add(
+    app: AppHandle,
+    state: State<Shared>,
+    sessions: State<Sessions>,
+    product_id: u32,
+    barcode: String,
+    position: u32,
+    format_id: u32,
+) -> Res<DiscResult> {
+    let b = barcode.trim().to_string();
+    labels::validate_barcode(&b).map_err(err)?;
+    let s = settings::load(&app);
+    check_writable(&s.inventory_path, "inventory.data")?;
+    s.labels.layout.origin(position).map_err(err)?;
+    if !s.labels.formats.iter().any(|f| f.id == format_id) {
+        return Err(format!("unknown label format {format_id}"));
+    }
+    let mut sheet = load_sheet(&app);
+    if sheet.iter().any(|l| l.position == position) {
+        return Err(format!("position {position} is already used"));
+    }
+    if sheet.iter().any(|l| l.barcode == b) {
+        return Err(format!("{b} is already on the sheet"));
+    }
+    let (title, edit) = {
+        let st = state.read().map_err(err)?;
+        let inv = st.inventory().ok_or("inventory.data is not open")?;
+        let title = st.title_names.get(&product_id).cloned().ok_or_else(|| format!("title {product_id} is not in profile.data"))?;
+        let existing = inv.find(&b).map(|(_, r)| r);
+        let edit = match existing {
+            Some(r) if r.title_id == product_id && r.code == StatusCode::Known && r.total_rental_count == 0 => None,
+            Some(r) => Some(InvEdit {
+                barcode: b.clone(),
+                title_id: product_id,
+                title: title.clone(),
+                kind: "reuse".into(),
+                previous: Some(Previous { title_id: r.title_id, status: r.code.name().into(), rentals: r.total_rental_count }),
+                position,
+            }),
+            None => Some(InvEdit { barcode: b.clone(), title_id: product_id, title: title.clone(), kind: "new".into(), previous: None, position }),
+        };
+        (title, edit)
+    };
+    let inv_path = s.inventory_path.clone();
+    let current_fp = fingerprint(&inv_path);
+    let message = with_session(&app, &sessions, |sess| {
+        if sess.edits.iter().any(|e| e.barcode == b) {
+            return Err(format!("{b} is already used in this session"));
+        }
+        if sess.inventory_path != inv_path {
+            return Err("the session was started with a different inventory.data; finish or discard it first".into());
+        }
+        let msg = match &edit {
+            Some(e) if e.kind == "new" => format!("{b} (new) -> {title}"),
+            Some(e) => {
+                let p = e.previous.as_ref().unwrap();
+                format!("{b} reused ({} {}, {} rentals) -> {title}", p.title_id, p.status, p.rentals)
+            }
+            None => format!("{b} -> {title} (already correct in inventory.data)"),
+        };
+        if let Some(e) = edit {
+            if sess.inventory_fp.is_none() {
+                sess.inventory_fp = current_fp;
+            }
+            sess.edits.push(e);
+        }
+        sess.log.push(LogEntry { time: now(), text: format!("label #{position}: {msg}") });
+        Ok(msg)
+    })?;
+    sheet.push(labels::Label { position, barcode: b, format_id, title });
+    sheet.sort_by_key(|l| l.position);
+    save_sheet(&app, &sheet)?;
+    Ok(DiscResult { sheet, session: view(&app, peek_session(&app, &sessions)?, false), message })
+}
+
+/// Remove a label; its queued inventory.data change (if any) is dropped with it.
+#[tauri::command(async)]
+pub fn disc_remove(app: AppHandle, sessions: State<Sessions>, position: u32) -> Res<DiscResult> {
+    let mut sheet = load_sheet(&app);
+    let removed = sheet.iter().find(|l| l.position == position).cloned();
+    sheet.retain(|l| l.position != position);
+    save_sheet(&app, &sheet)?;
+    let mut message = String::new();
+    if let Some(l) = removed {
+        if peek_session(&app, &sessions)?.is_some() {
+            with_session(&app, &sessions, |s| {
+                let before = s.edits.len();
+                s.edits.retain(|e| !(e.position == position && e.barcode == l.barcode));
+                if s.edits.len() != before {
+                    s.log.push(LogEntry { time: now(), text: format!("label #{position} removed, {} no longer changes", l.barcode) });
+                }
+                Ok(())
+            })?;
+        }
+        message = format!("Removed {} from position {position}.", l.barcode);
+    }
+    Ok(DiscResult { sheet, session: view(&app, peek_session(&app, &sessions)?, false), message })
+}
+
+// ------------------------------------------------------------------ finish / discard
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FinishReport {
+    new_barcodes: usize,
+    reused_barcodes: usize,
+    inventory_records: u64,
+    log: Vec<LogEntry>,
+    backup: Option<String>,
+    warnings: Vec<String>,
+}
+
+fn archive_session(app: &AppHandle, s: &Session) -> Res<()> {
+    let dir = data_dir(app)?.join("sessions");
+    std::fs::create_dir_all(&dir).map_err(err)?;
+    write_atomic(&dir.join(format!("{}.json", s.id)), &serde_json::to_vec_pretty(s).map_err(err)?)?;
+    let _ = std::fs::remove_file(session_file(app)?);
+    Ok(())
+}
+
+/// Write all pending inventory.data changes in one pass and close the session.
+#[tauri::command(async)]
+pub fn session_finish(
+    app: AppHandle,
+    backups: State<Backups>,
+    state: State<Shared>,
+    sessions: State<Sessions>,
+) -> Res<FinishReport> {
+    let Some(sess) = peek_session(&app, &sessions)? else { return Err("there is nothing to finish".into()) };
+    let set = settings::load(&app);
+    if sess.inventory_path != set.inventory_path || sess.profile_path != set.profile_path {
+        return Err("the selected data files differ from the ones this session was started with; select them again in Settings".into());
+    }
+    let mut warnings = Vec::new();
+    let path = set.inventory_path.clone();
+    let records;
+    if !sess.edits.is_empty() {
+        check_writable(&path, "inventory.data")?;
+        if sess.inventory_fp.is_some() && sess.inventory_fp != fingerprint(&path) {
+            return Err("inventory.data was changed outside the app since this session started; nothing was written. Discard the pending changes or restore a backup.".into());
+        }
+        ensure_session_backup(&app, &backups, &state)?;
+        let upserts: Vec<Inventory> = sess
+            .edits
+            .iter()
+            .map(|e| Inventory { barcode: e.barcode.clone(), title_id: e.title_id, code: StatusCode::Known, total_rental_count: 0 })
+            .collect();
+        let mut st = state.write().map_err(err)?;
+        let before = st.inv.as_ref().map(|a| a.len()).ok_or("inventory.data is not open")?;
+        st.inv = None; // release the memory map before replacing the file
+        let tmp = format!("{path}.rbtm-new");
+        let result = (|| -> Res<plc_archive::RewriteReport> {
+            let r = plc_archive::rewrite(&path, &tmp, &upserts).map_err(err)?;
+            let a = Archive::open(&tmp).map_err(err)?;
+            if a.len() != before + r.inserted {
+                return Err(format!("record count {} != {} + {}", a.len(), before, r.inserted));
+            }
+            a.verify_sorted().map_err(|i| format!("new file is out of order at record {i}"))?;
+            for u in &upserts {
+                if a.find(&u.barcode).map(|(_, x)| x) != Some(u.clone()) {
+                    return Err(format!("{} does not read back from the new file", u.barcode));
+                }
+            }
+            Ok(r)
+        })();
+        let r = match result {
+            Ok(r) => r,
+            Err(e) => {
+                let _ = std::fs::remove_file(&tmp);
+                st.inv = Archive::open(&path).ok();
+                return Err(format!("inventory.data was not changed: {e}"));
+            }
+        };
+        if let Err(e) = std::fs::rename(&tmp, &path) {
+            let _ = std::fs::remove_file(&tmp);
+            st.inv = Archive::open(&path).ok();
+            return Err(format!("inventory.data was not changed: {e}"));
+        }
+        st.inv = Some(Archive::open(&path).map_err(err)?);
+        st.inv_fp = fingerprint(&path);
+        records = r.records;
+    } else {
+        records = state.read().map_err(err)?.inventory().map(|a| a.len()).unwrap_or(0);
+    }
+    // whole-file check of profile.data (every node page re-encodes identically)
+    {
+        let st = state.read().map_err(err)?;
+        if let Some(db) = st.db.as_ref() {
+            match db.verify_reencode() {
+                Ok(rep) if !rep.1.is_empty() => warnings.push(format!("profile.data check: {} pages differ on re-encode", rep.1.len())),
+                Err(e) => warnings.push(format!("profile.data check failed: {e}")),
+                _ => {}
+            }
+        }
+    }
+    let new_n = sess.edits.iter().filter(|e| e.kind == "new").count();
+    let reuse_n = sess.edits.len() - new_n;
+    let note = format!("Finish: {new_n} new and {reuse_n} reused barcodes, {} log entries", sess.log.len());
+    let backup = if set.backups.enabled {
+        match take(&app, &backups, &state, "after", &note, true) {
+            Ok(s) => Some(s.created),
+            Err(e) => {
+                warnings.push(format!("the after-finish backup failed: {e}"));
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let mut done = sess.clone();
+    done.log.push(LogEntry { time: now(), text: note });
+    archive_session(&app, &done)?;
+    *sessions.0.lock().map_err(err)? = None;
+    Ok(FinishReport { new_barcodes: new_n, reused_barcodes: reuse_n, inventory_records: records, log: done.log, backup, warnings })
+}
+
+/// Drop the pending inventory.data changes (e.g. an unfinished session from an earlier run).
+/// profile.data changes already made stay; labels on the sheet are kept.
+#[tauri::command(async)]
+pub fn session_discard(app: AppHandle, sessions: State<Sessions>) -> Res<SessionView> {
+    if let Some(mut s) = peek_session(&app, &sessions)? {
+        s.log.push(LogEntry { time: now(), text: format!("discarded {} pending barcode changes", s.edits.len()) });
+        s.edits.clear();
+        archive_session(&app, &s)?;
+    }
+    *sessions.0.lock().map_err(err)? = None;
+    Ok(view(&app, None, false))
+}

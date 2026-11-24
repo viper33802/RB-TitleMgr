@@ -15,7 +15,7 @@ fn sheet_path(app: &AppHandle) -> CmdResult<std::path::PathBuf> {
     settings::config_file(app, "sheet.json")
 }
 
-fn load_sheet(app: &AppHandle) -> Vec<Label> {
+pub(crate) fn load_sheet(app: &AppHandle) -> Vec<Label> {
     sheet_path(app)
         .ok()
         .and_then(|p| std::fs::read_to_string(p).ok())
@@ -23,7 +23,7 @@ fn load_sheet(app: &AppHandle) -> Vec<Label> {
         .unwrap_or_default()
 }
 
-fn save_sheet(app: &AppHandle, sheet: &[Label]) -> CmdResult<()> {
+pub(crate) fn save_sheet(app: &AppHandle, sheet: &[Label]) -> CmdResult<()> {
     let json = serde_json::to_string_pretty(sheet).map_err(|e| e.to_string())?;
     std::fs::write(sheet_path(app)?, json).map_err(|e| e.to_string())
 }
