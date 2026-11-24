@@ -1,6 +1,6 @@
 import { rgbCss, type Label, type MediaFormat } from "../api";
 
-// Physical SLS12 sheet (sheetlabels.com): Letter, 20 x 1.57" round labels with a 15 mm hub hole,
+// Physical SLS12 sheet (sheetlabels.com): Letter, 20 x 1.57" donut labels (15 mm die-cut centre dot is waste),
 // 4 columns x 5 rows, margins L/R 0.75" T/B 1.1", spacing 0.24" x 0.2375".
 const SHEET = { w: 8.5, h: 11, left: 0.75, top: 1.1, d: 1.57, gapX: 0.24, gapY: 0.2375, hole: 15 / 25.4, cols: 4, rows: 5 };
 
@@ -40,7 +40,7 @@ export default function SheetPicker({
         {fmt && (
           <circle cx={cx} cy={cy} r={r - 0.09} fill="none" stroke={rgbCss(fmt.rgb)} strokeWidth={0.14} opacity={fmt.rgb.every((c) => c > 240) ? 0 : 0.9} />
         )}
-        <circle cx={cx} cy={cy} r={SHEET.hole / 2} fill="none" stroke="#c9ced6" strokeWidth={0.015} strokeDasharray="0.04 0.03" />
+        <circle cx={cx} cy={cy} r={SHEET.hole / 2} fill="none" stroke="#b8bec8" strokeWidth={0.015} />
         <text x={cx} y={cy - r + 0.32} textAnchor="middle" fontSize={0.2} fill={isTarget ? "var(--accent)" : "#6b7280"} fontWeight={isTarget ? 700 : 400}>
           {p}
         </text>

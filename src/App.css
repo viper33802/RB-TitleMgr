@@ -83,3 +83,10 @@ table.edit { border-collapse: collapse; font-size: 12px; }
 table.edit th { text-align: left; color: var(--muted); font-weight: 500; padding: 2px 4px; }
 table.edit td { padding: 1px 4px; }
 table.edit input[type="number"] { width: 64px; }
+
+.view { flex: 1; min-width: 0; min-height: 0; }
+.toolbar input.wide { width: 280px; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.chip { padding: 1px 7px; font-size: 12px; border-radius: 10px; font-variant-numeric: tabular-nums; }
+.chip.on { border-color: var(--accent); color: var(--accent); }
+.barcodes p { margin: 4px 0; }

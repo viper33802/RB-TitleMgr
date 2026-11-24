@@ -16,6 +16,8 @@ use crate::settings::{self, Settings};
 pub struct AppState {
     db: Option<Database>,
     inv: Option<Archive>,
+    /// ProductCatalog id -> long_name, for labelling inventory rows
+    title_names: HashMap<u32, String>,
     errors: Vec<String>,
 }
 
@@ -75,9 +77,16 @@ pub fn open_from_settings(st: &mut AppState, s: &Settings) {
     st.errors.clear();
     st.db = None;
     st.inv = None;
+    st.title_names.clear();
     if !s.profile_path.is_empty() {
         match Database::open(&s.profile_path) {
-            Ok(db) => st.db = Some(db),
+            Ok(db) => {
+                st.title_names = records(&db, "ProductCatalog")
+                    .into_iter()
+                    .filter_map(|(k, r)| Some((k.parse().ok()?, r.get("long_name").map(RV::display).unwrap_or_default())))
+                    .collect();
+                st.db = Some(db);
+            }
             Err(e) => st.errors.push(format!("profile.data: {e}")),
         }
     }
@@ -312,19 +321,27 @@ pub struct InvRow {
     index: u64,
     barcode: String,
     title_id: u32,
+    title: String,
     status: &'static str,
     rentals: u32,
 }
 
-fn inv_row(index: u64, i: plc_archive::Inventory) -> InvRow {
-    InvRow { index, barcode: i.barcode, title_id: i.title_id, status: i.code.name(), rentals: i.total_rental_count }
+fn inv_row(st: &AppState, index: u64, i: plc_archive::Inventory) -> InvRow {
+    InvRow {
+        index,
+        title: st.title_names.get(&i.title_id).cloned().unwrap_or_default(),
+        barcode: i.barcode,
+        title_id: i.title_id,
+        status: i.code.name(),
+        rentals: i.total_rental_count,
+    }
 }
 
 #[tauri::command(async)]
 pub fn inventory_page(state: State<Shared>, start: u64, count: u64) -> CmdResult<Vec<InvRow>> {
     let st = state.read().map_err(err)?;
     let a = st.inv.as_ref().ok_or("inventory.data is not open")?;
-    Ok(a.range(start, count.min(5000)).into_iter().enumerate().map(|(i, r)| inv_row(start + i as u64, r)).collect())
+    Ok(a.range(start, count.min(5000)).into_iter().enumerate().map(|(i, r)| inv_row(&st, start + i as u64, r)).collect())
 }
 
 /// Exact barcode match, or (if none) the insertion position so the grid can jump near it.
@@ -340,7 +357,7 @@ pub fn inventory_find(state: State<Shared>, barcode: String) -> CmdResult<InvFin
     let st = state.read().map_err(err)?;
     let a = st.inv.as_ref().ok_or("inventory.data is not open")?;
     Ok(match a.search(barcode.trim()) {
-        Ok(i) => InvFind { found: a.get(i).map(|r| inv_row(i, r)), position: i },
+        Ok(i) => InvFind { found: a.get(i).map(|r| inv_row(&st, i, r)), position: i },
         Err(i) => InvFind { found: None, position: i },
     })
 }
@@ -349,5 +366,55 @@ pub fn inventory_find(state: State<Shared>, barcode: String) -> CmdResult<InvFin
 pub fn inventory_by_title(state: State<Shared>, title_id: u32) -> CmdResult<Vec<InvRow>> {
     let st = state.read().map_err(err)?;
     let a = st.inv.as_ref().ok_or("inventory.data is not open")?;
-    Ok(a.find_by_title(title_id).into_iter().map(|(i, r)| inv_row(i, r)).collect())
+    Ok(a.find_by_title(title_id).into_iter().map(|(i, r)| inv_row(&st, i, r)).collect())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InvSearch {
+    rows: Vec<InvRow>,
+    total: u64,
+    /// titles matched by a name search
+    titles: usize,
+}
+
+/// Filter inventory: `mode` = "barcode" (prefix), "titleId" (exact) or "title" (name contains,
+/// case-insensitive). At most `limit` rows are returned; `total` counts all matches.
+#[tauri::command(async)]
+pub fn inventory_search(state: State<Shared>, mode: String, query: String, limit: usize) -> CmdResult<InvSearch> {
+    let st = state.read().map_err(err)?;
+    let a = st.inv.as_ref().ok_or("inventory.data is not open")?;
+    let q = query.trim();
+    let limit = limit.clamp(1, 20_000);
+    let (hits, total, titles) = match mode.as_str() {
+        "barcode" => {
+            if !q.bytes().all(|b| b.is_ascii_digit()) || q.is_empty() {
+                return Err("barcode search takes digits".into());
+            }
+            let (h, t) = a.find_by_barcode_prefix(q, limit);
+            (h, t, 0)
+        }
+        "titleId" => {
+            let id: u32 = q.parse().map_err(|_| "title ID must be a number")?;
+            let (h, t) = a.find_by_titles(&[id].into_iter().collect(), limit);
+            (h, t, 1)
+        }
+        "title" => {
+            if q.is_empty() {
+                return Err("enter part of a title".into());
+            }
+            let needle = q.to_lowercase();
+            let ids: std::collections::HashSet<u32> =
+                st.title_names.iter().filter(|(_, n)| n.to_lowercase().contains(&needle)).map(|(id, _)| *id).collect();
+            if ids.is_empty() {
+                (Vec::new(), 0, 0)
+            } else {
+                let n = ids.len();
+                let (h, t) = a.find_by_titles(&ids, limit);
+                (h, t, n)
+            }
+        }
+        m => return Err(format!("unknown search mode {m}")),
+    };
+    Ok(InvSearch { rows: hits.into_iter().map(|(i, r)| inv_row(&st, i, r)).collect(), total, titles })
 }

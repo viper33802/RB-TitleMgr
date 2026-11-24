@@ -72,7 +72,8 @@ export type TitleRow = {
 
 export type TitleDetail = { key: string; fields: [string, string][]; raw: string };
 export type TableRows = { columns: string[]; rows: Record<string, string>[] };
-export type InvRow = { index: number; barcode: string; titleId: number; status: string; rentals: number };
+export type InvRow = { index: number; barcode: string; titleId: number; title: string; status: string; rentals: number };
+export type InvSearch = { rows: InvRow[]; total: number; titles: number };
 export type InvFind = { found: InvRow | null; position: number };
 
 export const api = {
@@ -86,6 +87,7 @@ export const api = {
   inventoryPage: (start: number, count: number) => invoke<InvRow[]>("inventory_page", { start, count }),
   inventoryFind: (barcode: string) => invoke<InvFind>("inventory_find", { barcode }),
   inventoryByTitle: (titleId: number) => invoke<InvRow[]>("inventory_by_title", { titleId }),
+  inventorySearch: (mode: string, query: string, limit: number) => invoke<InvSearch>("inventory_search", { mode, query, limit }),
   labelDefaults: () => invoke<LabelSettings>("label_defaults"),
   sheetGet: () => invoke<Label[]>("sheet_get"),
   sheetAdd: (label: Label) => invoke<Label[]>("sheet_add", { label }),

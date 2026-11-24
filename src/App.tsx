@@ -13,11 +13,14 @@ ModuleRegistry.registerModules([AllCommunityModule]);
 const TABS = ["Titles", "Labels", "Inventory", "Tables", "Settings"] as const;
 type Tab = (typeof TABS)[number];
 
+export type LabelRequest = { title: TitleRow; barcode?: string; seq: number };
+
 export default function App() {
   const [tab, setTab] = useState<Tab>("Titles");
   const [status, setStatus] = useState<Status | null>(null);
-  const [inventoryJump, setInventoryJump] = useState<number | null>(null);
-  const [labelTitle, setLabelTitle] = useState<TitleRow | null>(null);
+  const [titles, setTitles] = useState<TitleRow[]>([]);
+  const [titlesError, setTitlesError] = useState("");
+  const [labelRequest, setLabelRequest] = useState<LabelRequest | null>(null);
 
   const refresh = useCallback(() => api.status().then(setStatus).catch(console.error), []);
   useEffect(() => {
@@ -27,6 +30,18 @@ export default function App() {
   useEffect(() => {
     if (status && !status.profileOpen && !status.inventoryOpen) setTab("Settings");
   }, [status]);
+
+  // titles are shared by Titles and Labels; reload when the data files change
+  useEffect(() => {
+    setTitles([]);
+    setTitlesError("");
+    if (status?.profileOpen) api.titles().then(setTitles).catch((e) => setTitlesError(String(e)));
+  }, [status]);
+
+  const profileOpen = !!status?.profileOpen;
+  const inventoryOpen = !!status?.inventoryOpen;
+  // every view stays mounted for the whole session so its state survives tab switches
+  const show = (t: Tab) => ({ display: tab === t ? "flex" : "none" });
 
   return (
     <div className="app">
@@ -42,22 +57,30 @@ export default function App() {
         <span className="readonly">data files read-only</span>
       </header>
       <main>
-        {tab === "Titles" && (
+        <section className="view" style={show("Titles")}>
           <Titles
-            enabled={!!status?.profileOpen}
-            inventoryOpen={!!status?.inventoryOpen}
-            onMakeLabel={(t) => {
-              setLabelTitle(t);
+            enabled={profileOpen}
+            inventoryOpen={inventoryOpen}
+            rows={titles}
+            error={titlesError}
+            onMakeLabel={(title, barcode) => {
+              setLabelRequest((r) => ({ title, barcode, seq: (r?.seq ?? 0) + 1 }));
               setTab("Labels");
             }}
           />
-        )}
-        {tab === "Labels" && <Labels profileOpen={!!status?.profileOpen} inventoryOpen={!!status?.inventoryOpen} initialTitle={labelTitle} />}
-        {tab === "Inventory" && (
-          <Inventory enabled={!!status?.inventoryOpen} total={status?.inventoryRecords ?? 0} jump={inventoryJump} onJumped={() => setInventoryJump(null)} />
-        )}
-        {tab === "Tables" && <Tables enabled={!!status?.profileOpen} tables={status?.tables ?? []} />}
-        {tab === "Settings" && <SettingsView onSaved={setStatus} />}
+        </section>
+        <section className="view" style={show("Labels")}>
+          <Labels profileOpen={profileOpen} inventoryOpen={inventoryOpen} titles={titles} request={labelRequest} />
+        </section>
+        <section className="view" style={show("Inventory")}>
+          <Inventory enabled={inventoryOpen} total={status?.inventoryRecords ?? 0} />
+        </section>
+        <section className="view" style={show("Tables")}>
+          <Tables enabled={profileOpen} tables={status?.tables ?? []} />
+        </section>
+        <section className="view" style={show("Settings")}>
+          <SettingsView onSaved={setStatus} />
+        </section>
       </main>
       <footer>
         {status ? (

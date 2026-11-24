@@ -37,7 +37,7 @@ export default function LabelPreview({
   const cx = (SLS12.left + pcol * (SLS12.d + SLS12.gapX) + SLS12.d / 2) * IN;
   const cy = (SLS12.top + prow * (SLS12.d + SLS12.gapY) + SLS12.d / 2) * IN;
   const R = (SLS12.d / 2) * IN;
-  const hole = 7.5;
+  const hole = 7.5; // die-cut centre: waste dot, used for the title abbreviation
 
   const m = layout.dmModulePx;
   const q = layout.dmMarginPx;
@@ -96,13 +96,13 @@ export default function LabelPreview({
       <svg viewBox={`${cx - R - pad} ${cy - R - pad} ${2 * (R + pad)} ${2 * (R + pad)}`}>
         <rect x={cx - R - pad} y={cy - R - pad} width={2 * (R + pad)} height={2 * (R + pad)} fill="#f3f4f6" />
         <circle cx={cx} cy={cy} r={R} fill="#fff" stroke="#b8bec8" strokeWidth={0.2} />
-        <circle cx={cx} cy={cy} r={hole} fill="none" stroke="#b8bec8" strokeWidth={0.2} strokeDasharray="0.8 0.6" />
+        <circle cx={cx} cy={cy} r={hole} fill="#fafafa" stroke="#9aa1ad" strokeWidth={0.2} />
         <line x1={cx - 1} y1={cy} x2={cx + 1} y2={cy} stroke="#c00" strokeWidth={0.1} />
         <line x1={cx} y1={cy - 1} x2={cx} y2={cy + 1} stroke="#c00" strokeWidth={0.1} />
         {els}
       </svg>
       <figcaption className="muted">
-        Position {p + 1} as printed at 100% over the physical SLS12 label (red cross = label centre, dashed = 15 mm hub)
+        Position {p + 1} as printed at 100% over the physical SLS12 label (red cross = centre; inner circle = 15 mm waste dot with the title code)
       </figcaption>
     </figure>
   );

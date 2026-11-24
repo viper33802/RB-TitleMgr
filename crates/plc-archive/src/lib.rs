@@ -263,6 +263,52 @@ impl Archive {
             .collect()
     }
 
+    /// All records whose TitleId is in `ids` (one pass over the archive).
+    pub fn find_by_titles(&self, ids: &std::collections::HashSet<u32>, limit: usize) -> (Vec<(u64, Inventory)>, u64) {
+        let mut out = Vec::new();
+        let mut total = 0u64;
+        for i in 0..self.len() {
+            let r = self.rec(i);
+            if ids.contains(&u32::from_le_bytes(r[9..13].try_into().unwrap())) {
+                total += 1;
+                if out.len() < limit {
+                    out.push((i, Inventory::decode(r)));
+                }
+            }
+        }
+        (out, total)
+    }
+
+    /// Records whose barcode starts with `prefix` (contiguous because the archive is sorted).
+    pub fn find_by_barcode_prefix(&self, prefix: &str, limit: usize) -> (Vec<(u64, Inventory)>, u64) {
+        let start = match self.search(prefix) {
+            Ok(i) => {
+                // step back over duplicates of an exact match
+                let mut i = i;
+                while i > 0 && Inventory::decode(self.rec(i - 1)).barcode == prefix {
+                    i -= 1;
+                }
+                i
+            }
+            Err(i) => i,
+        };
+        let mut out = Vec::new();
+        let mut total = 0u64;
+        let mut i = start;
+        while i < self.len() {
+            let r = Inventory::decode(self.rec(i));
+            if !r.barcode.starts_with(prefix) {
+                break;
+            }
+            total += 1;
+            if out.len() < limit {
+                out.push((i, r));
+            }
+            i += 1;
+        }
+        (out, total)
+    }
+
     /// Smallest barcode >= `start` that is not in the archive (same digit width as `start`).
     pub fn next_free_barcode(&self, start: &str) -> Result<String> {
         let width = start.len();
@@ -410,5 +456,13 @@ mod tests {
         let a = Archive::open(&p).unwrap();
         assert_eq!(a.range(0, 10).iter().map(|r| r.barcode.as_str()).collect::<Vec<_>>(), ["0150", "0200", "0300"]);
         assert_eq!(a.find("0200").unwrap().1, Inventory { code: StatusCode::Damaged, ..inv("0200", 7) });
+        drop(a);
+        insert(&p, &inv("0201", 7)).unwrap();
+        insert(&p, &inv("1000", 8)).unwrap();
+        let a = Archive::open(&p).unwrap();
+        let (hits, total) = a.find_by_barcode_prefix("020", 10);
+        assert_eq!((hits.iter().map(|h| h.1.barcode.as_str()).collect::<Vec<_>>(), total), (vec!["0200", "0201"], 2));
+        let (hits, total) = a.find_by_titles(&[7u32].into_iter().collect(), 1);
+        assert_eq!((hits.len(), total), (1, 2));
     }
 }

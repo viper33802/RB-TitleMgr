@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { api, type InvFind, type Label, type LabelSettings, type Settings, type TitleRow } from "../api";
+import { api, type InvFind, type InvRow, type Label, type LabelSettings, type Settings, type TitleRow } from "../api";
+import type { LabelRequest } from "../App";
 import LabelPreview from "../components/LabelPreview";
 import LayoutEditor from "../components/LayoutEditor";
 import SheetPicker from "../components/SheetPicker";
@@ -7,17 +8,19 @@ import SheetPicker from "../components/SheetPicker";
 export default function Labels({
   profileOpen,
   inventoryOpen,
-  initialTitle,
+  titles,
+  request,
 }: {
   profileOpen: boolean;
   inventoryOpen: boolean;
-  initialTitle: TitleRow | null;
+  titles: TitleRow[];
+  request: LabelRequest | null;
 }) {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [draft, setDraft] = useState<LabelSettings | null>(null); // layout being edited
-  const [titles, setTitles] = useState<TitleRow[]>([]);
   const [search, setSearch] = useState("");
-  const [title, setTitle] = useState<TitleRow | null>(initialTitle);
+  const [title, setTitle] = useState<TitleRow | null>(null);
+  const [titleBarcodes, setTitleBarcodes] = useState<InvRow[] | null>(null);
   const [barcode, setBarcode] = useState("");
   const [inv, setInv] = useState<InvFind | null>(null);
   const [formatId, setFormatId] = useState<number | null>(null);
@@ -35,12 +38,17 @@ export default function Labels({
     });
     api.sheetGet().then(setSheet);
   }, []);
+  // "Make label" from the Titles tab (optionally with one of the title's barcodes)
   useEffect(() => {
-    if (profileOpen) api.titles().then(setTitles).catch(console.error);
-  }, [profileOpen]);
+    if (!request) return;
+    setTitle(request.title);
+    setBarcode(request.barcode ?? "");
+  }, [request]);
+  // existing barcodes of the selected title
   useEffect(() => {
-    if (initialTitle) setTitle(initialTitle);
-  }, [initialTitle]);
+    setTitleBarcodes(null);
+    if (title && inventoryOpen) api.inventoryByTitle(title.productId).then(setTitleBarcodes).catch(console.error);
+  }, [title, inventoryOpen]);
 
   const ls = draft ?? settings?.labels;
   const positions = ls ? ls.layout.columns * ls.layout.rows : 20;
@@ -124,7 +132,7 @@ export default function Labels({
     if (!barcodeOk) return barcode ? "1-10 digits" : "";
     if (!inventoryOpen) return "inventory.data not open";
     if (!inv) return "";
-    if (!inv.found) return "not in inventory.data (new barcode)";
+    if (!inv.found) return "not in inventory.data yet (new barcode)";
     return inv.found.titleId === title?.productId
       ? `already in inventory for this title (${inv.found.status})`
       : `IN USE by title ${inv.found.titleId} (${inv.found.status})`;
@@ -154,6 +162,7 @@ export default function Labels({
                     <li
                       key={t.productId}
                       onClick={() => {
+                        if (t.productId !== title?.productId) setBarcode("");
                         setTitle(t);
                         setSearch("");
                       }}
@@ -182,6 +191,21 @@ export default function Labels({
             </button>
           </label>
           <p className={inUseElsewhere ? "error note" : "muted note"}>{invNote}</p>
+          {title && titleBarcodes && (
+            <div className="note">
+              <span className="muted">
+                {titleBarcodes.length ? `Existing barcodes for this title (${titleBarcodes.length}) - click to reprint:` : "No barcodes for this title in inventory.data yet."}
+              </span>
+              <div className="chips">
+                {titleBarcodes.slice(0, 60).map((r) => (
+                  <button key={r.index} className={"chip" + (r.barcode === barcode ? " on" : "")} title={`${r.status}, ${r.rentals} rentals`} onClick={() => setBarcode(r.barcode)}>
+                    {r.barcode}
+                  </button>
+                ))}
+                {titleBarcodes.length > 60 && <span className="muted">+{titleBarcodes.length - 60} more</span>}
+              </div>
+            </div>
+          )}
           <label className="row">
             <span>Format</span>
             <select value={formatId ?? ""} onChange={(e) => setFormatId(e.target.value ? Number(e.target.value) : null)}>

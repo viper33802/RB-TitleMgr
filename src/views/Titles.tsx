@@ -5,17 +5,24 @@ import { api, type InvRow, type TitleDetail, type TitleRow } from "../api";
 
 const FAMILIES = ["All", "Movies", "Games"] as const;
 
-export default function Titles({ enabled, inventoryOpen, onMakeLabel }: { enabled: boolean; inventoryOpen: boolean; onMakeLabel: (t: TitleRow) => void }) {
-  const [rows, setRows] = useState<TitleRow[]>([]);
-  const [error, setError] = useState("");
+type MakeLabel = (t: TitleRow, barcode?: string) => void;
+
+export default function Titles({
+  enabled,
+  inventoryOpen,
+  rows,
+  error,
+  onMakeLabel,
+}: {
+  enabled: boolean;
+  inventoryOpen: boolean;
+  rows: TitleRow[];
+  error: string;
+  onMakeLabel: MakeLabel;
+}) {
   const [quick, setQuick] = useState("");
   const [family, setFamily] = useState<(typeof FAMILIES)[number]>("All");
   const [selected, setSelected] = useState<TitleRow | null>(null);
-
-  useEffect(() => {
-    if (!enabled) return;
-    api.titles().then(setRows).catch((e) => setError(String(e)));
-  }, [enabled]);
 
   const cols = useMemo<ColDef<TitleRow>[]>(
     () => [
@@ -70,7 +77,7 @@ export default function Titles({ enabled, inventoryOpen, onMakeLabel }: { enable
   );
 }
 
-function TitlePanel({ title, inventoryOpen, onClose, onMakeLabel }: { title: TitleRow; inventoryOpen: boolean; onClose: () => void; onMakeLabel: (t: TitleRow) => void }) {
+function TitlePanel({ title, inventoryOpen, onClose, onMakeLabel }: { title: TitleRow; inventoryOpen: boolean; onClose: () => void; onMakeLabel: MakeLabel }) {
   const [detail, setDetail] = useState<TitleDetail | null>(null);
   const [img, setImg] = useState<string | null>(null);
   const [inv, setInv] = useState<InvRow[] | null>(null);
@@ -98,10 +105,20 @@ function TitlePanel({ title, inventoryOpen, onClose, onMakeLabel }: { title: Tit
           {title.productId} · {title.productType} · {title.rating} · {title.releaseDate}
         </p>
         {inv && (
-          <p>
-            <strong>{inv.length}</strong> barcode{inv.length === 1 ? "" : "s"} in inventory
-            {inv.length > 0 && <span className="muted"> ({inv.slice(0, 5).map((r) => r.barcode).join(", ")}{inv.length > 5 ? ", ..." : ""})</span>}
-          </p>
+          <div className="barcodes">
+            <p>
+              <strong>{inv.length}</strong> barcode{inv.length === 1 ? "" : "s"} in inventory
+              {inv.length > 0 && <span className="muted"> - click one to make a label</span>}
+            </p>
+            <div className="chips">
+              {inv.slice(0, 200).map((r) => (
+                <button key={r.index} className="chip" title={`${r.status}, ${r.rentals} rentals`} onClick={() => onMakeLabel(title, r.barcode)}>
+                  {r.barcode}
+                </button>
+              ))}
+              {inv.length > 200 && <span className="muted">+{inv.length - 200} more (Inventory tab)</span>}
+            </div>
+          </div>
         )}
         {detail && (
           <>

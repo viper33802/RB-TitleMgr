@@ -30,6 +30,7 @@ pub fn run() {
             data::inventory_page,
             data::inventory_find,
             data::inventory_by_title,
+            data::inventory_search,
             labels_cmd::label_defaults,
             labels_cmd::sheet_get,
             labels_cmd::sheet_add,
