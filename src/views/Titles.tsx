@@ -1,7 +1,9 @@
 import type { ColDef, RowClickedEvent } from "ag-grid-community";
 import { AgGridReact } from "ag-grid-react";
 import { useEffect, useMemo, useState } from "react";
-import { api, type InvRow, type TitleDetail, type TitleRow } from "../api";
+import { ask } from "@tauri-apps/plugin-dialog";
+import { api, type InvRow, type TitleDetail, type TitleEdit, type TitleRow } from "../api";
+import TitleEditForm from "../components/TitleEditForm";
 
 const FAMILIES = ["All", "Movies", "Games"] as const;
 
@@ -13,12 +15,14 @@ export default function Titles({
   rows,
   error,
   onMakeLabel,
+  onDataChanged,
 }: {
   enabled: boolean;
   inventoryOpen: boolean;
   rows: TitleRow[];
   error: string;
   onMakeLabel: MakeLabel;
+  onDataChanged: () => void;
 }) {
   const [quick, setQuick] = useState("");
   const [family, setFamily] = useState<(typeof FAMILIES)[number]>("All");
@@ -72,35 +76,95 @@ export default function Titles({
           />
         </div>
       </div>
-      {selected && <TitlePanel title={selected} inventoryOpen={inventoryOpen} onClose={() => setSelected(null)} onMakeLabel={onMakeLabel} />}
+      {selected && (
+        <TitlePanel title={selected} inventoryOpen={inventoryOpen} onClose={() => setSelected(null)} onMakeLabel={onMakeLabel} onDataChanged={onDataChanged} />
+      )}
     </div>
   );
 }
 
-function TitlePanel({ title, inventoryOpen, onClose, onMakeLabel }: { title: TitleRow; inventoryOpen: boolean; onClose: () => void; onMakeLabel: MakeLabel }) {
+function TitlePanel({
+  title,
+  inventoryOpen,
+  onClose,
+  onMakeLabel,
+  onDataChanged,
+}: {
+  title: TitleRow;
+  inventoryOpen: boolean;
+  onClose: () => void;
+  onMakeLabel: MakeLabel;
+  onDataChanged: () => void;
+}) {
   const [detail, setDetail] = useState<TitleDetail | null>(null);
   const [img, setImg] = useState<string | null>(null);
   const [inv, setInv] = useState<InvRow[] | null>(null);
   const [showRaw, setShowRaw] = useState(false);
+  const [edit, setEdit] = useState<TitleEdit | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [version, setVersion] = useState(0);
+  const [msg, setMsg] = useState("");
 
   useEffect(() => {
     setDetail(null);
     setImg(null);
     setInv(null);
+    setMsg("");
     api.titleDetail(String(title.productId)).then(setDetail).catch(console.error);
-    if (title.imageFile) api.cacheImage(title.imageFile).then(setImg).catch(console.error);
+    api.titleEditGet(title.productId).then((e) => {
+      setEdit(e);
+      if (e.imageFile) api.cacheImage(e.imageFile).then(setImg).catch(console.error);
+    }).catch(console.error);
     if (inventoryOpen) api.inventoryByTitle(title.productId).then(setInv).catch(console.error);
-  }, [title, inventoryOpen]);
+  }, [title, inventoryOpen, version]);
+  useEffect(() => setEditing(false), [title]);
+
+  const carousel = async (add: boolean) => {
+    const what = edit?.groupId != null ? "every format of this title" : "this title";
+    const text = add
+      ? `Add ${what} to the kiosk carousel? This sets genre Hit Movies (1020) and the sort date to today.`
+      : `Remove ${what} from the carousel? This removes genres 1020 / 1093 and restores the sort date to the release date.`;
+    if (!(await ask(text, { title: "Carousel", okLabel: add ? "Add" : "Remove", cancelLabel: "Cancel" }))) return;
+    try {
+      setEdit(await api.titleCarousel(title.productId, add));
+      setMsg(add ? "Added to the carousel." : "Removed from the carousel.");
+      setVersion((v) => v + 1);
+      onDataChanged();
+    } catch (e) {
+      setMsg(String(e));
+    }
+  };
 
   return (
     <aside className="pane detail">
       <div className="toolbar">
         <strong>{title.longName}</strong>
         <button onClick={() => onMakeLabel(title)}>Make label</button>
+        <button onClick={() => setEditing(!editing)}>{editing ? "Close edit" : "Edit"}</button>
         <button onClick={onClose}>✕</button>
       </div>
       <div className="detail-body">
-        {img ? <img className="poster" src={img} alt="" /> : <div className="poster empty">no image</div>}
+        {editing && (
+          <TitleEditForm
+          productId={title.productId}
+          onCancel={() => setEditing(false)}
+          onSaved={(e) => {
+            setEdit(e);
+            setEditing(false);
+            setMsg("Saved.");
+            setVersion((v) => v + 1);
+            onDataChanged();
+          }}
+        />
+      )}
+        {!editing && edit && (
+          <div className="toolbar flat">
+            <span>{edit.inCarousel ? "In the carousel" : "Not in the carousel"}</span>
+            <button onClick={() => carousel(!edit.inCarousel)}>{edit.inCarousel ? "Remove from carousel" : "Add to carousel"}</button>
+            <span className="muted">{msg}</span>
+          </div>
+        )}
+        {!editing && (img ? <img className="poster" src={img} alt="" /> : <div className="poster empty">no image</div>)}
         <p className="muted">
           {title.productId} · {title.productType} · {title.rating} · {title.releaseDate}
         </p>

@@ -229,6 +229,51 @@ pub fn add_format(
     Ok(plan.result)
 }
 
+#[tauri::command(async)]
+pub fn title_edit_get(state: State<Shared>, product_id: i64) -> Res<catalog::TitleEdit> {
+    let st = state.read().map_err(err)?;
+    catalog::edit_data(st.db.as_ref().ok_or("profile.data is not open")?, product_id)
+}
+
+#[tauri::command(async)]
+pub fn title_update(
+    app: AppHandle,
+    backups: State<Backups>,
+    state: State<Shared>,
+    sessions: State<Sessions>,
+    edit: catalog::TitleEdit,
+    poster_path: Option<String>,
+) -> Res<catalog::TitleEdit> {
+    let poster = match poster_path.filter(|p| !p.trim().is_empty()) {
+        Some(p) => Some(catalog::poster_from_bytes(&std::fs::read(&p).map_err(|e| format!("poster: {e}"))?)?),
+        None => None,
+    };
+    let plan = {
+        let st = state.read().map_err(err)?;
+        catalog::plan_edit_title(st.db.as_ref().ok_or("profile.data is not open")?, &edit, poster.as_ref())?
+    };
+    apply_plan(&app, &backups, &state, &sessions, &plan)?;
+    title_edit_get(state, edit.product_id)
+}
+
+#[tauri::command(async)]
+pub fn title_carousel(
+    app: AppHandle,
+    backups: State<Backups>,
+    state: State<Shared>,
+    sessions: State<Sessions>,
+    product_id: i64,
+    add: bool,
+) -> Res<catalog::TitleEdit> {
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let plan = {
+        let st = state.read().map_err(err)?;
+        catalog::plan_carousel(st.db.as_ref().ok_or("profile.data is not open")?, product_id, add, &today)?
+    };
+    apply_plan(&app, &backups, &state, &sessions, &plan)?;
+    title_edit_get(state, product_id)
+}
+
 /// Poster preview (262x370 JPEG as a data URL) for a file the user picked.
 #[tauri::command(async)]
 pub fn poster_preview(path: String) -> Res<String> {

@@ -547,6 +547,202 @@ fn check_catalog_ops(ops: &[Op]) -> Res<()> {
     Ok(())
 }
 
+// ------------------------------------------------------------------ editing
+
+pub const HIT_MOVIES: i64 = 1020;
+pub const TOP_20: i64 = 1093;
+
+/// "20240510000000" -> "2024-05-10" (empty if not a date).
+fn form_date(s: &str) -> String {
+    if s.len() >= 8 && s[..8].bytes().all(|b| b.is_ascii_digit()) { format!("{}-{}-{}", &s[..4], &s[4..6], &s[6..8]) } else { String::new() }
+}
+
+fn decoded(r: &Rec, k: &str) -> String {
+    match r.get(k) {
+        Some(RV::Str(s)) => rbrecord::decode_str(s),
+        Some(v) if !v.is_nil() => v.display(),
+        _ => String::new(),
+    }
+}
+
+fn str_items(r: &Rec, k: &str) -> Vec<String> {
+    r.get(k).and_then(RV::as_table).map(|t| t.list().filter_map(|v| match v {
+        RV::Str(s) => Some(rbrecord::decode_str(s)),
+        _ => None,
+    }).collect()).unwrap_or_default()
+}
+
+fn genre_ids(r: &Rec) -> Vec<i64> {
+    r.get("genres").and_then(RV::as_table).map(|t| t.indexed().filter(|(_, v)| v.as_bool() == Some(true)).filter_map(|(k, _)| k.as_i64()).collect()).unwrap_or_default()
+}
+
+fn genres_value(ids: &[i64]) -> RV {
+    let mut g = Rec::new();
+    for id in ids.iter().collect::<BTreeSet<_>>() {
+        g.push_indexed(RV::int(*id), RV::Bool(true));
+    }
+    RV::Table(g)
+}
+
+/// Editable view of a title (dates as YYYY-MM-DD).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TitleEdit {
+    pub product_id: i64,
+    pub product_type_id: i64,
+    pub long_name: String,
+    pub sort_name: String,
+    pub running_time: String,
+    pub starring: Vec<String>,
+    pub directors: Vec<String>,
+    pub rating_id: i64,
+    pub description: String,
+    pub genres: Vec<i64>,
+    pub release_date: String,
+    pub sort_date: String,
+    pub national_street_date: String,
+    /// Empty = not set (the kiosk treats a past date as "do not rent").
+    pub do_not_rent_date: String,
+    pub studio: String,
+    pub box_office_gross: f64,
+    pub sell_thru: bool,
+    pub sell_thru_new: bool,
+    pub closed_captioned: bool,
+    pub image_file: String,
+    /// Rollup group (movies); the kiosk shows the group name on the browse tile.
+    pub group_id: Option<i64>,
+    pub group_name: String,
+    /// Any title of the group has genre 1020 or 1093.
+    pub in_carousel: bool,
+}
+
+pub fn edit_data(db: &Database, product_id: i64) -> Res<TitleEdit> {
+    let r = record(db, "ProductCatalog", &product_id.to_string())?.ok_or_else(|| format!("title {product_id} not found"))?;
+    let group = rollup_group(db, product_id);
+    let members = group.as_ref().map(|(_, g)| group_members(g)).unwrap_or_else(|| vec![product_id]);
+    let mut in_carousel = false;
+    for m in &members {
+        if let Some(mr) = record(db, "ProductCatalog", &m.to_string())? {
+            in_carousel |= genre_ids(&mr).iter().any(|g| *g == HIT_MOVIES || *g == TOP_20);
+        }
+    }
+    Ok(TitleEdit {
+        product_id,
+        product_type_id: int(&r, "product_type_id").unwrap_or(0),
+        long_name: decoded(&r, "long_name"),
+        sort_name: decoded(&r, "sort_name"),
+        running_time: decoded(&r, "running_time"),
+        starring: str_items(&r, "starring"),
+        directors: str_items(&r, "directors"),
+        rating_id: int(&r, "rating_id").unwrap_or(0),
+        description: decoded(&r, "description").replace("\r\n", "\n"),
+        genres: genre_ids(&r),
+        release_date: form_date(&decoded(&r, "release_date")),
+        sort_date: form_date(&decoded(&r, "sort_date")),
+        national_street_date: form_date(&decoded(&r, "national_street_date")),
+        do_not_rent_date: form_date(&decoded(&r, "do_not_rent_date")),
+        studio: decoded(&r, "studio"),
+        box_office_gross: r.get("box_office_gross").and_then(RV::as_f64).unwrap_or(0.0),
+        sell_thru: r.get("sell_thru").and_then(RV::as_bool).unwrap_or(false),
+        sell_thru_new: r.get("sell_thru_new").and_then(RV::as_bool).unwrap_or(false),
+        closed_captioned: r.get("closed_captioned").and_then(RV::as_bool).unwrap_or(false),
+        image_file: decoded(&r, "image_file"),
+        group_id: group.as_ref().map(|(id, _)| *id),
+        group_name: group.as_ref().map(|(_, g)| decoded(g, "product_group_name")).unwrap_or_default(),
+        in_carousel,
+    })
+}
+
+fn set_date(r: &mut Rec, k: &str, v: &str, required: bool) -> Res<()> {
+    if v.trim().is_empty() {
+        if required {
+            return Err(format!("{k} is required"));
+        }
+        r.remove(k);
+        return Ok(());
+    }
+    r.set(k, RV::str(&kiosk_date(v)?));
+    Ok(())
+}
+
+/// Saves the editable fields; every other field of the record is kept as it is.
+pub fn plan_edit_title(db: &Database, e: &TitleEdit, poster: Option<&Poster>) -> Res<Plan> {
+    let id = e.product_id;
+    let mut r = record(db, "ProductCatalog", &id.to_string())?.ok_or_else(|| format!("title {id} not found"))?;
+    let family = type_family(db, int(&r, "product_type_id").unwrap_or(0)).map(|t| t.1).unwrap_or(MOVIES);
+    if e.long_name.trim().is_empty() || e.sort_name.trim().is_empty() {
+        return Err("title and sort name are required".into());
+    }
+    let rt = e.running_time.trim();
+    if family == MOVIES && !rt.is_empty() && !(rt.split_once(':').is_some_and(|(h, m)| (1..=2).contains(&h.len()) && m.len() == 2 && h.bytes().chain(m.bytes()).all(|b| b.is_ascii_digit()))) {
+        return Err(format!("runtime {rt:?} must be H:MM, e.g. 1:42"));
+    }
+    record(db, "ProductRating", &e.rating_id.to_string())?.ok_or_else(|| format!("unknown rating {}", e.rating_id))?;
+    let mut ops = Vec::new();
+    if let Some(p) = poster {
+        ops.extend(cache_op(db, p));
+        r.set("image_file", RV::str(&p.name));
+    }
+    r.set("long_name", RV::str(e.long_name.trim()));
+    r.set("sort_name", RV::str(e.sort_name.trim()));
+    r.set("running_time", RV::str(rt));
+    if family == MOVIES {
+        r.set("starring", str_list(&e.starring));
+        r.set("directors", str_list(&e.directors));
+        r.set("studio", RV::str(e.studio.trim()));
+        r.set("box_office_gross", num(e.box_office_gross));
+    }
+    r.set("rating_id", RV::int(e.rating_id));
+    r.set("description", RV::str(&e.description.replace("\r\n", "\n").replace('\n', "\r\n")));
+    r.set("genres", genres_value(&e.genres));
+    set_date(&mut r, "release_date", &e.release_date, true)?;
+    set_date(&mut r, "sort_date", if e.sort_date.trim().is_empty() { &e.release_date } else { &e.sort_date }, true)?;
+    set_date(&mut r, "national_street_date", &e.national_street_date, false)?;
+    set_date(&mut r, "do_not_rent_date", &e.do_not_rent_date, false)?;
+    r.set("sell_thru", RV::Bool(e.sell_thru));
+    r.set("sell_thru_new", RV::Bool(e.sell_thru_new));
+    r.set("closed_captioned", RV::Bool(e.closed_captioned));
+    ops.push(kv("ProductCatalog", id.to_string(), &r, false));
+    if let Some((gid, mut g)) = rollup_group(db, id) {
+        let name = e.group_name.trim();
+        if !name.is_empty() && name != decoded(&g, "product_group_name") {
+            g.set("product_group_name", RV::str(name));
+            ops.push(kv("ProductGroup", gid.to_string(), &g, false));
+        }
+    }
+    check_catalog_ops(&ops)?;
+    Ok(Plan { ops, result: PlanResult { product_id: id, group_id: None, long_name: e.long_name.trim().to_string(), summary: format!("edited title {id}") } })
+}
+
+/// Legacy carousel feature for a title's whole group: add = genre 1020 + sort_date today on
+/// every title of the group; remove = drop 1020 / 1093 and restore sort_date = release_date.
+pub fn plan_carousel(db: &Database, product_id: i64, add: bool, today: &str) -> Res<Plan> {
+    let (group_id, members) = match rollup_group(db, product_id) {
+        Some((gid, g)) => (Some(gid), group_members(&g)),
+        None => (None, vec![product_id]),
+    };
+    let mut ops = Vec::new();
+    for m in &members {
+        let Some(mut r) = record(db, "ProductCatalog", &m.to_string())? else { continue };
+        let mut genres: Vec<i64> = genre_ids(&r).into_iter().filter(|g| *g != HIT_MOVIES && *g != TOP_20).collect();
+        if add {
+            genres.push(HIT_MOVIES);
+            r.set("sort_date", RV::str(&kiosk_date(today)?));
+        } else {
+            let rel = decoded(&r, "release_date");
+            if !rel.is_empty() {
+                r.set("sort_date", RV::str(&rel));
+            }
+        }
+        r.set("genres", genres_value(&genres));
+        ops.push(kv("ProductCatalog", m.to_string(), &r, false));
+    }
+    check_catalog_ops(&ops)?;
+    let what = if add { "added to" } else { "removed from" };
+    let target = group_id.map(|g| format!("group {g}")).unwrap_or_else(|| format!("title {product_id}"));
+    Ok(Plan { ops, result: PlanResult { product_id, group_id, long_name: String::new(), summary: format!("{target} {what} the carousel") } })
+}
+
 // ------------------------------------------------------------------ posters
 
 /// Poster file -> 262x370 JPEG named by its SHA-1 (uppercase hex + ".jpg", the legacy naming).
@@ -621,6 +817,29 @@ mod tests {
         let back = image::load_from_memory(&p.jpeg).unwrap();
         assert_eq!((back.width(), back.height()), (262, 370));
         assert!(p.name.ends_with(".jpg") && p.name.len() == 44 && p.name[..40].chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_lowercase()));
+    }
+
+    #[test]
+    fn edit_and_carousel_on_sample() {
+        let Ok(path) = std::env::var("VISTADB_SAMPLE") else { return };
+        let db = Database::open(&path).unwrap();
+        let mut e = edit_data(&db, 1000).unwrap();
+        assert_eq!(e.long_name, "Doctor Strange");
+        assert!(e.group_id.is_some());
+        e.do_not_rent_date = "2030-01-01".into();
+        e.group_name = "Doctor Strange (2016)".into();
+        let p = plan_edit_title(&db, &e, None).unwrap();
+        assert_eq!(p.ops.len(), 2);
+        let Op::Update { values, .. } = &p.ops[0] else { panic!() };
+        let v = values[0].1.as_str().unwrap();
+        assert!(v.contains(r#"do_not_rent_date = "20300101000000""#) && v.contains("closed_captioned"), "{v}");
+        let c = plan_carousel(&db, 1000, true, "2026-11-24").unwrap();
+        let Op::Update { values, .. } = &c.ops[0] else { panic!() };
+        let v = values[0].1.as_str().unwrap();
+        assert!(v.contains("[1020] = true") && v.contains(r#"sort_date = "20261124000000""#), "{v}");
+        let c = plan_carousel(&db, 1000, false, "2026-11-24").unwrap();
+        let Op::Update { values, .. } = &c.ops[0] else { panic!() };
+        assert!(!values[0].1.as_str().unwrap().contains("[1020]"));
     }
 
     /// Plans against the sample profile.data (VISTADB_SAMPLE).

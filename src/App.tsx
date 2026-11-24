@@ -58,7 +58,11 @@ export default function App() {
           ))}
         </nav>
         <span className="readonly">
-          {session?.active ? `session: ${session.newBarcodes + session.reusedBarcodes} barcode change(s) pending` : "no pending changes"}
+          {!session?.active
+            ? "no pending changes"
+            : session.newBarcodes + session.reusedBarcodes > 0
+              ? `${session.newBarcodes + session.reusedBarcodes} barcode change(s) pending - Finish in Add discs`
+              : "session open, no barcode changes pending"}
         </span>
       </header>
       <main>
@@ -78,6 +82,7 @@ export default function App() {
             inventoryOpen={inventoryOpen}
             rows={titles}
             error={titlesError}
+            onDataChanged={refresh}
             onMakeLabel={(title, barcode) => {
               setLabelRequest((r) => ({ title, barcode, seq: (r?.seq ?? 0) + 1 }));
               setTab("Labels");

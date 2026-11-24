@@ -160,6 +160,32 @@ export type Prefill = {
   notes: string[];
 };
 
+export type TitleEdit = {
+  productId: number;
+  productTypeId: number;
+  longName: string;
+  sortName: string;
+  runningTime: string;
+  starring: string[];
+  directors: string[];
+  ratingId: number;
+  description: string;
+  genres: number[];
+  releaseDate: string;
+  sortDate: string;
+  nationalStreetDate: string;
+  doNotRentDate: string;
+  studio: string;
+  boxOfficeGross: number;
+  sellThru: boolean;
+  sellThruNew: boolean;
+  closedCaptioned: boolean;
+  imageFile: string;
+  groupId: number | null;
+  groupName: string;
+  inCarousel: boolean;
+};
+
 export const api = {
   getSettings: () => invoke<Settings>("get_settings"),
   saveSettings: (settings: Settings) => invoke<Status>("save_settings", { settings }),
@@ -185,6 +211,9 @@ export const api = {
   titleGroup: (productId: number) => invoke<TitleGroup>("title_group", { productId }),
   createTitle: (spec: TitleSpec, posterPath: string | null) => invoke<PlanResult>("create_title", { spec, posterPath }),
   addFormat: (memberId: number, productTypeId: number) => invoke<PlanResult>("add_format", { memberId, productTypeId }),
+  titleEditGet: (productId: number) => invoke<TitleEdit>("title_edit_get", { productId }),
+  titleUpdate: (edit: TitleEdit, posterPath: string | null) => invoke<TitleEdit>("title_update", { edit, posterPath }),
+  titleCarousel: (productId: number, add: boolean) => invoke<TitleEdit>("title_carousel", { productId, add }),
   posterPreview: (path: string) => invoke<string>("poster_preview", { path }),
   barcodeOptions: (productId: number) => invoke<BarcodeOptions>("barcode_options", { productId }),
   barcodeCheck: (barcode: string, productId: number) => invoke<BarcodeCheck>("barcode_check", { barcode, productId }),
