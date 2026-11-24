@@ -11,7 +11,7 @@
 The app runs on a separate device against copies of the kiosk files (see `docs/workflow.md`), so there is no live-file contention. Writes go to the selected files; backups and crash safety are described in `docs/backups.md`. (Findings kept for reference: `Archive.Open` holds `inventory.data` with `FileShare.Read`, `MemoryArchive.Open` loads it into RAM; VistaDB's open mode comes from the kiosk connection string.)
 
 ## Research
-- How the kiosk (`Redbox.Rental.Services.dll` 1.88.0.80, community build) uses each field of profile.data and inventory.data: `docs/kiosk-data-usage.md`. Open item from it: product types 21 (Xbox Series X/S) and 22 (3D Blu-ray) may load as DVD on the kiosk; check `Redbox.Rental.Model.dll` before the app creates them.
+- How the kiosk (`Redbox.Rental.Services.dll` 1.88.0.80, community build) uses each field of profile.data and inventory.data: `docs/kiosk-data-usage.md`. Finding to act on: product types 20 (PS5), 21 (Xbox Series X/S) and 22 (3D Blu-ray) load as DVD on the kiosk (Model `TitleType` enum stops at 19), so the app must warn before creating them. NC-17 (27) has no kiosk rating label.
 
 ## Next (ordered for the primary workflow in docs/workflow.md)
 1. ~~VistaDB writer~~ - **done**: inserts + updates byte-identical to the engine (`crates/vistadb3`, `tests/writer_oracle.rs`).

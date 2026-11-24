@@ -1,6 +1,6 @@
 # How the kiosk uses profile.data and inventory.data
 
-Research notes from decompiling `Redbox.Rental.Services.dll` (assembly version 1.88.0.80, the community-modified build). This is not a re-implementation. It records which data elements the kiosk reads, what each one controls, and what that means for RB-TitleMgr.
+Research notes from decompiling `Redbox.Rental.Services.dll` (assembly version 1.88.0.80, the community-modified build), diffed against the unmodified `Redbox.Rental.Services.orig.dll` (same version), plus `Redbox.Rental.Model.dll`. This is not a re-implementation. It records which data elements the kiosk reads, what each one controls, and what that means for RB-TitleMgr.
 
 **Method.** The DLL was decompiled with ICSharpCode.Decompiler (500 source files), then data access was traced from `DataService`, `InventoryService` and `KioskProductView` out to the controllers. Field names were matched to the database using `KioskProductExtensions.ToDictionary()`. That method exports every title property under its snake_case profile.data name, so the mapping below is confirmed, not guessed.
 
@@ -9,7 +9,7 @@ Research notes from decompiling `Redbox.Rental.Services.dll` (assembly version 1
 - **inferred**: the code points to it, but the deciding code is in another assembly.
 - **not seen**: the element is not read anywhere in this DLL.
 
-Other assemblies (`Redbox.Rental.Model`, `Redbox.KioskEngine.*`, the Lua scripts) were not examined. Where they decide something, this document says so.
+`Redbox.Rental.Model.dll` holds only contracts and data classes: interfaces, DTOs and enums. The code that actually reads profile.data, the kiosk cache and inventory.data (the classes implementing `IProfileData`, `ICacheData` and `IInventoryData`) is in another assembly that was not examined. Where that code decides something, this document says so.
 
 ---
 
@@ -61,17 +61,17 @@ Field names are the record keys (verified via `ToDictionary`). The "sample" colu
 | Field | Used for | Notes / consequence | Sample |
 |---|---|---|---|
 | `product_id` | Key everywhere: cache, groups, pricing, reservations | Must match inventory.data `TitleId` for the barcodes. | all |
-| `product_type_id` | **Format.** `TitleType` is the product type ID cast directly; family (movie / game) comes from it | IDs not defined in the kiosk's `TitleType` enum **fall back to 1 (DVD)**. This DLL only ever uses types 0–12 and 17–20; see §7. | all |
+| `product_type_id` | **Format.** `TitleType` is the product type ID cast directly; family (movie / game) comes from it | IDs not in the `TitleType` enum **fall back to 1 (DVD)**. The enum in `Redbox.Rental.Model.dll` defines only **0–12, 17, 18, 19**, so **PS5 (20), Xbox Series X/S (21) and 3D Blu-ray (22) load as DVD movies** (verified; see §7). | all |
 | `long_name` | Title name for single titles, details screen, ADA view | A rollup shows the **group name** instead (§4). | all |
 | `sort_name` | Alphabetical sort and the last tie-breaker of the default sort | Lower-cased; must not be null (`ToLower()` would throw). | all |
 | `sort_date` | **Main browse order and carousel order**: out-of-stock last, then `sort_date` descending, `box_office_gross` descending, `sort_name` descending | Missing → treated as *now*, which floats the title to the top. This is why the legacy carousel rule sets it. | all |
 | `box_office_gross` | Second sort key (default and merchandise sorts) | | all |
-| `merchandise_date` | **Sorting only** in this build (merchandise and "coming soon" sorts) | Availability no longer looks at it: the modified DLL returns *now − 30 days* (§6). The sample has dates as far ahead as 2070; with the stock DLL those titles would never become available. | all |
+| `merchandise_date` | **Sorting only** in this build (merchandise and "coming soon" sorts) | Availability no longer looks at it: the modified DLL returns *now − 30 days* (§6). In the stock DLL a title became available on this date, and a missing date meant *now + 10 years*. The sample has dates as far ahead as 2070, so with the stock DLL those titles would never become available. | all |
 | `release_date` | "Coming soon MM/dd" label; customer-offer age filter ("older than N days") | | all |
 | `national_street_date` | **Release year shown on the details screen** | Missing → no year shown. Set it for new titles. | 7,629 |
 | `do_not_rent_date` | **Still enforced:** on or after this date the title is not rentable, not sellable and not "coming soon" | The modified `DoNotRentDate` property returns null, but the `DoNotRent` check reads the raw field (§6). Clearing it (roadmap DB maintenance) re-enables a title. | 0 |
 | `genres` | Browse genre filters; carousel membership | See §4 for the genre IDs the UI uses. | all |
-| `rating_id` | Rating filter (buttons G 5, PG 6, PG-13 7, R 8, NR 10) and the rating badge | Labels come from a built-in `Ratings` enum, **not** the ProductRating table. | all |
+| `rating_id` | Rating filter (buttons G 5, PG 6, PG-13 7, R 8, NR 10) and the rating badge | Labels come from the built-in `Ratings` enum (5–8, 10, 13–26), **not** the ProductRating table. **NC-17 (27) is not in the enum**, so it gets no label. | all |
 | `image_file` | Poster: browse tiles, details, carousel | **Required for the carousel** (empty → excluded). | all |
 | `description` | Details text, text-to-speech | | all |
 | `running_time` | Details screen (movies only; hidden if empty) | Shown as stored. The sample mixes "1:35" and "01:41", and both display. | all |
@@ -98,13 +98,14 @@ Field names are the record keys (verified via `ToDictionary`). The "sample" colu
 |---|---|---|
 | **1** | **Title rollup**: one browse tile for all formats of a title (9,515 in sample) | **Tile name = `product_group_name`.** The primary member supplies poster, description, rating, sort fields and type: the **DVD** member (type 1) for movies, the **Xbox 360** member (type 3) for games, otherwise the **first ID in `product_id_list`**. A movie in no type-1 group still shows, but is logged as "Title has no rollup". |
 | **3** | Multi-disc (MDV) set | Every member needs `disc_number`; disc 1 is primary. Unequal barcode counts across discs are reported as "unmatched multi-disc barcodes". |
+| 2 | Categories | Defined in the Model enum; not used by this DLL and none in the sample. |
 | **6** | Multi-disc workaround | Paired with **MultiDiscWorkaroundXREF** (`product_id → product_group_id`): renting one member requires the others. |
 
 **Consequences for adding a format to an existing group:**
 - The group name is what customers see, so it should be the plain title.
 - For a group with no DVD, the order of `product_id_list` decides which member's poster and metadata are shown.
 
-**Genres:** the IDs are hard-coded in the UI, and the Genres table names are not read here.
+**Genres:** the IDs are hard-coded in the UI, and the Genres table names are not read here. The `Genres` enum in the Model DLL covers 1000–1104. **1105 "New Releases"** exists only in the database.
 - Carousel, in fill order: **1020 Hit Movies → 1093 Top 20 Movies → 1000 Action & Adventure**, up to the configured maximum.
   - Each group is ordered by the default sort.
   - Only rentable, in-stock titles with a poster and `sell_thru_new = false` are included.
@@ -122,7 +123,7 @@ Field names are the record keys (verified via `ToDictionary`). The "sample" colu
 | 12 | Xbox One | `GameEnableXboxOne` |
 | 5 | PS3 | `GameEnablePS3` |
 | 11 | PS4 | `GameEnablePS4` |
-| **20** | **PS5** | **`GameEnablePS4`** (shares the PS4 flag) |
+| **20** | **PS5** | **`GameEnablePS4`** (community change; ineffective with this Model DLL, because type 20 loads as DVD) |
 | 7 | Wii | `GameEnableWii` |
 | 10 | Wii U | `GameEnableWiiU` |
 | 18 | Switch | `GameEnableNintendoSwitch` |
@@ -140,7 +141,8 @@ If its row is missing, the kiosk falls back to hard-coded values (IL, 8% tax, $5
 **SubPlatform**: badge and warning lookup by `sub_platform_id`.
 
 **Not read anywhere in this DLL:** TitleRollupXREF, MultiDiscXREF, ProductRating, ProductFamily, Genres (names), Banner, Vendor, Review, Version.
-- TitleRollupXREF / MultiDiscXREF may still be used when `Redbox.Rental.Model` builds the profile, or by Lua (unknown).
+- The Model's `IProfileDataInstance` *does* load TitleRollupXREF, MultiDiscXREF and ProductFamilies alongside ProductGroups, but the Services DLL never reads them. Whether the loader needs them to build ProductGroups is decided in the unexamined data-layer assembly.
+- `Version` becomes `ProfileDataVersion` (origin machine and generated-on) and is reported by the data service.
 - Rollups here come only from ProductGroup type 1. Keep writing TitleRollupXREF rows as decided in `docs/workflow.md`; it costs nothing and keeps the file consistent with Redbox's own exports.
 
 ---
@@ -169,16 +171,22 @@ If its row is missing, the kiosk falls back to hard-coded values (IL, 8% tax, $5
 
 ---
 
-## 6. Behaviour that differs from a stock build
+## 6. Community changes (verified by diff against `Redbox.Rental.Services.orig.dll`)
 
-This list is inferred: the code itself is unambiguous, but there is no unmodified DLL to diff against.
+Nine source files differ. The changes that affect the data:
 
-- **Availability ignores `merchandise_date`**: `TitleProduct.MerchandiseDate` returns *now − 30 days*. Every title counts as released, so "coming soon" never triggers from the date. Sorting still uses the real field.
-- **`DoNotRentDate` property returns null**, but `DoNotRent` still reads `do_not_rent_date` from the title. The field is therefore still enforced. Only the Lua export (`do_not_rent_date`) shows null.
-- **PS5 (type 20) shares the PS4 enable flag.**
-- **Comparing against an unmodified copy** would identify every community change precisely. The RE-Project's extracted kiosk drive may contain one.
+| Change | Stock behaviour | Modified behaviour |
+|---|---|---|
+| **Games re-enabled** (`TitleProduct.IsRentable` / `IsSellable`, `TitleRollupUtilities`) | Games (family 2) are never rentable or sellable, and their format buttons are hidden. Redbox had retired games. | Games follow the same rules as movies. |
+| **Availability** (`TitleProduct.MerchandiseDate`) | `merchandise_date`, or *now + 10 years* if missing. | Always *now − 30 days*, so every title counts as released. |
+| **`DoNotRentDate` property** | Returns `do_not_rent_date`. | Returns null. This only affects the Lua export: the `DoNotRent` check still reads the database field, so the field is still enforced. |
+| **Sellable** | Also required a purchase price > 0, and excluded games. | Price-engine rules only (sell-thru flag, store settings, available, not do-not-rent). |
+| **PS5** (`Configuration`, `KioskProductView`, format parsing) | No PS5 handling. | PS5 (20) added, sharing the PS4 enable/content flags, and the string "PS5" maps to type 20. Ineffective with the stock Model DLL, because its `TitleType` enum has no 20 (§3). |
 
----
+Changes not related to the data files:
+- authentication succeeds in stand-alone mode;
+- the checkout card-read step is skipped (credited to codeHusky in the code);
+- browse menu default sort and filter changes.
 
 ## 7. Implications for RB-TitleMgr
 
@@ -190,15 +198,15 @@ This list is inferred: the code itself is unambiguous, but there is no unmodifie
    - Put the DVD first, or make sure the first ID in `product_id_list` is the member whose poster and metadata should be shown.
    - Every member must be valid, or the whole tile disappears.
 3. **Multi-disc sets:** every member needs `disc_number`, with exactly one disc 1.
-4. **Format types 21 (Xbox Series X/S) and 22 (3D Blu-ray):**
-   - Not referenced in this DLL. If the kiosk's `TitleType` enum stops at 20, these load as **DVD (type 1)**, and Xbox Series discs would show as DVD movies.
-   - **Treat as a risk until `Redbox.Rental.Model.dll` is checked.** The app should warn when creating these types.
-   - There are none in the sample.
-5. **Games:** only types 3, 5, 7, 10, 11, 12, 18 and 20 can ever appear, each subject to kiosk config.
+4. **Format types 20 (PS5), 21 (Xbox Series X/S) and 22 (3D Blu-ray) load as DVD movies** with this Model DLL. That is verified: the enum stops at 19, and unknown types fall back to DVD.
+   - The app should warn before creating titles of these types, unless the kiosk runs a modified Model DLL.
+   - The sample has one PS5 title. Checking how it shows on your kiosk would confirm this.
+5. **Games:** only types 3, 5, 7, 10, 11, 12 and 18 can appear, each subject to kiosk config, and only because the community build re-enabled games.
 6. **Barcode reuse** (`docs/workflow.md` "suitable barcode"):
    - The kiosk treats Known, Thinned, Redeployment and Rebalancing as vendable.
    - Low rental count matters: it is what the kiosk itself uses to pick the copy to vend.
    - Damaged, Fraud, WrongTitle, PR1 and PR2 should never be reused for a new label.
+   - NC-17 (27) has no rating label on the kiosk; prefer R or NR when mapping TMDB ratings.
 7. **New barcodes** must map in inventory.data to the right `product_id`; that mapping is the only link the kiosk has from a scanned disc to a title. The title appears once the disc is scanned in and the cache picks it up.
 8. **DB maintenance (roadmap):**
    - *Clear `do_not_rent_date`*: confirmed useful, since the field is still enforced.
@@ -207,12 +215,23 @@ This list is inferred: the code itself is unambiguous, but there is no unmodifie
 9. **Hot reload:** the kiosk polls for a staged profile every 120 s and swaps it in at the Start screen. Restarting the app/service stays the documented method until the staging location is confirmed.
 10. **Never edit** Store, Market, Banner or Vendor: they hold tax, pricing and identity data for the kiosk.
 
-## 8. Open questions (need other assemblies)
+## 8. Open questions
 
-| Question | Where the answer is |
+Answered:
+- `TitleType` members: 0–12, 17, 18, 19 (Model DLL).
+- Community changes: see §6.
+
+Still open. All of these are in the **one assembly that implements the data layer**: the classes behind `IProfileData`, `ICacheData` and `IInventoryData`.
+
+| Question | Why it matters to RB-TitleMgr |
 |---|---|
-| Members of the `TitleType` enum (are 21 / 22 defined?) | `Redbox.Rental.Model.dll` |
-| How profile.data records become `Title` objects, including whether TitleRollupXREF / MultiDiscXREF are used and how Cache images reach `ImagesPath` | `Redbox.Rental.Model.dll` (profile loader) |
-| Where a staged profile.data is picked up from | `Redbox.Rental.Model.dll` / `Redbox.KioskEngine.*` |
-| How barcode status in the kiosk cache is seeded on scan (from inventory.data?) | Kiosk engine Lua scripts / hardware-service assemblies |
-| Exact community changes | Diff against an unmodified `Redbox.Rental.Services.dll` |
+| Does the loader build ProductGroups from the ProductGroup table only, or also need TitleRollupXREF / MultiDiscXREF? | Decides which rows a new title or format really requires. |
+| How do Cache table images reach `ImagesPath`? | Confirms new posters only need a Cache row. |
+| Where is a staged profile.data picked up from (`HasStaged` / `Activate`)? | Possible copy-back without a restart. |
+| How is a barcode's cache status seeded when a disc is scanned (from inventory.data status)? | Decides what status a new barcode must have, and whether "clear statuses" in DB maintenance works. |
+
+That assembly is probably one of the `Redbox.KioskEngine.*` DLLs or a separate data DLL. It can be found by searching the extracted drive for method names that only these classes and their callers contain:
+```
+grep -rla --include='*.dll' -e 'UpdateProductToBarcode' -e 'GetRapidStatusModificationTime' ~/projects/RedBox/ImageExtract/C
+```
+`Redbox.Rental.Model.dll` (interfaces) and `Redbox.Rental.Services.dll` (callers) will also match. Any other DLL in the list is the data layer.
