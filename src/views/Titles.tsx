@@ -1,6 +1,7 @@
 import { ask } from "@tauri-apps/plugin-dialog";
 import type { ColDef, ICellRendererParams, RowClickedEvent } from "ag-grid-community";
 import { AgGridReact } from "ag-grid-react";
+import { useGridTheme } from "../appearance";
 import { useEffect, useMemo, useState } from "react";
 import { api, type GroupRow, type InvRow, type TitleDetail, type TitleRow } from "../api";
 import FormatChips from "../components/FormatChips";
@@ -26,6 +27,7 @@ export default function Titles({
   onMakeLabel: MakeLabel;
   onDataChanged: () => void;
 }) {
+  const gridTheme = useGridTheme();
   const [mode, setMode] = useState<"titles" | "carousel">("titles");
   const [quick, setQuick] = useState("");
   const [family, setFamily] = useState<(typeof FAMILIES)[number]>("All");
@@ -85,6 +87,7 @@ export default function Titles({
           </div>
           <div className="grid">
             <AgGridReact<GroupRow>
+              theme={gridTheme}
               rowData={shown}
               columnDefs={cols}
               defaultColDef={{ sortable: true, filter: true, resizable: true }}

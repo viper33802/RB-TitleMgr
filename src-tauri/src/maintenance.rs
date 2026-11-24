@@ -32,7 +32,39 @@ pub struct MaintResult {
     pub count: u64,
     /// A few affected keys / barcodes for the preview.
     pub sample: Vec<String>,
+    /// What the action does to each record, e.g. "status Thinned / Rebalancing / Redeployment -> Known".
+    pub change: String,
+    /// "barcodes", "titles", "records".
+    pub noun: String,
     pub message: String,
+}
+
+/// 780621 -> "780,621"
+fn thousands(n: u64) -> String {
+    let s = n.to_string();
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+impl MaintResult {
+    /// Count result: says what *would* change; nothing is written.
+    fn preview(count: u64, sample: Vec<String>, noun: &str, change: &str) -> Self {
+        let message = if count == 0 {
+            format!("Nothing to change: no {noun} need this.")
+        } else {
+            format!("Would change {} {noun}: {change}. Nothing has been changed yet; Apply writes it.", thousands(count))
+        };
+        MaintResult { applied: false, count, sample, change: change.into(), noun: noun.into(), message }
+    }
+    fn done(count: u64, sample: Vec<String>, noun: &str, change: &str) -> Self {
+        MaintResult { applied: true, count, sample, change: change.into(), noun: noun.into(), message: format!("Changed {} {noun}: {change}.", thousands(count)) }
+    }
 }
 
 // ------------------------------------------------------------------ inventory.data
@@ -103,9 +135,9 @@ pub fn maint_inventory(
         }
         (n, sample)
     };
-    let what = if action == "clearThinning" { "barcodes with a thinning status (Thinned, Rebalancing, Redeployment) set to Known" } else { "rental counts reset to 0" };
+    let what = if action == "clearThinning" { "status Thinned / Rebalancing / Redeployment -> Known" } else { "rental count -> 0" };
     if dry_run || count == 0 {
-        return Ok(MaintResult { applied: false, count, sample, message: format!("{count} {what}") });
+        return Ok(MaintResult::preview(count, sample, "barcodes", what));
     }
     let path = settings::load(&app).inventory_path;
     check_writable(&path, "inventory.data")?;
@@ -126,9 +158,9 @@ pub fn maint_inventory(
         },
         |_| if changed.get() == count { Ok(()) } else { Err(format!("changed {} records, expected {count}", changed.get())) },
     )?;
-    let msg = format!("maintenance: {count} {what}");
-    session::log(&app, &sessions, &msg)?;
-    Ok(MaintResult { applied: true, count, sample, message: msg })
+    let r = MaintResult::done(count, sample, "barcodes", what);
+    session::log(&app, &sessions, &format!("maintenance: {}", r.message))?;
+    Ok(r)
 }
 
 // ------------------------------------------------------------------ profile.data
@@ -154,17 +186,22 @@ pub fn maint_profile(
     let sample: Vec<String> = plan.ops.iter().take(8).map(|o| match o {
         Op::Insert { key, .. } | Op::Update { key, .. } => key.clone(),
     }).collect();
+    let noun = if table_noun_titles(&action, &table) { "titles" } else { "records" };
     if dry_run || count == 0 {
-        return Ok(MaintResult { applied: false, count, sample, message: format!("{count} records: {}", plan.result.summary) });
+        return Ok(MaintResult::preview(count, sample, noun, &plan.result.summary));
     }
     apply_plan(&app, &backups, &state, &sessions, &plan)?;
-    Ok(MaintResult { applied: true, count, sample, message: format!("maintenance: {} ({count} records)", plan.result.summary) })
+    Ok(MaintResult::done(count, sample, noun, &plan.result.summary))
+}
+
+fn table_noun_titles(action: &str, table: &str) -> bool {
+    action != "removeField" || table.eq_ignore_ascii_case("ProductCatalog")
 }
 
 fn plan_profile(db: &vistadb3::Database, action: &str, table: &str, field: &str) -> Res<Plan> {
     let (tbl, summary): (&'static str, String) = match action {
-        "clearCarousel" => ("ProductCatalog", "carousel cleared (genres 1020 / 1093 removed, sort date = release date)".into()),
-        "clearDoNotRent" => ("ProductCatalog", "do_not_rent_date removed".into()),
+        "clearCarousel" => ("ProductCatalog", "genres Hit Movies (1020) / Top 20 (1093) removed, sort date set back to the release date".into()),
+        "clearDoNotRent" => ("ProductCatalog", "do-not-rent date removed".into()),
         "removeField" => {
             let t = db.tables().iter().find(|t| t.name.eq_ignore_ascii_case(table)).ok_or_else(|| format!("no table {table}"))?;
             if PROTECTED_TABLES.iter().any(|p| p.eq_ignore_ascii_case(&t.name)) {

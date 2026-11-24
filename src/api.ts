@@ -45,9 +45,11 @@ export type Snapshot = {
 export type BackupStatus = { settings: BackupSettings; folder: string; sizeBytes: number; snapshots: Snapshot[]; baselineId: string | null };
 export type VerifyReport = { snapshots: number; blocks: number; badBlocks: number; badSnapshots: string[]; fullCopyOk: boolean | null };
 
+export type Appearance = { theme: "system" | "light" | "dark"; textScale: number };
 export type Settings = {
   labels: LabelSettings;
   backups: BackupSettings;
+  appearance: Appearance;
   profilePath: string;
   inventoryPath: string;
   exportFolder: string;
@@ -186,7 +188,7 @@ export type TitleEdit = {
   inCarousel: boolean;
 };
 
-export type MaintResult = { applied: boolean; count: number; sample: string[]; message: string };
+export type MaintResult = { applied: boolean; count: number; sample: string[]; change: string; noun: string; message: string };
 export type InvScope = { titleId: number | null; barcodePrefix: string; status: string };
 export type CheckReport = {
   profileNodes: number;
@@ -225,6 +227,7 @@ export const api = {
   getSettings: () => invoke<Settings>("get_settings"),
   saveSettings: (settings: Settings) => invoke<Status>("save_settings", { settings }),
   status: () => invoke<Status>("status"),
+  appearanceSave: (appearance: Appearance) => invoke<void>("appearance_save", { appearance }),
   tableRows: (name: string) => invoke<TableRows>("table_rows", { name }),
   titles: () => invoke<TitleRow[]>("titles"),
   titleDetail: (productId: string) => invoke<TitleDetail | null>("title_detail", { productId }),

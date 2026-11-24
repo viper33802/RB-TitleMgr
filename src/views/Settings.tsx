@@ -1,6 +1,7 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { useEffect, useState } from "react";
 import { api, type Settings, type Status } from "../api";
+import { AppearanceSettings } from "../appearance";
 import BackupsPanel from "../components/BackupsPanel";
 
 const EMPTY = { profilePath: "", inventoryPath: "", exportFolder: "", tmdbToken: "", igdbClientId: "", igdbClientSecret: "" } as Settings;
@@ -24,7 +25,7 @@ export default function SettingsView({ onSaved }: { onSaved: (s: Status) => void
   const save = async () => {
     try {
       const cur = await api.getSettings(); // label settings are edited on the Labels tab
-      const st = await api.saveSettings({ ...s, labels: cur.labels, backups: cur.backups });
+      const st = await api.saveSettings({ ...s, labels: cur.labels, backups: cur.backups, appearance: cur.appearance });
       onSaved(st);
       setMsg(st.errors.length ? st.errors.join("; ") : "Saved and opened.");
     } catch (e) {
@@ -32,7 +33,7 @@ export default function SettingsView({ onSaved }: { onSaved: (s: Status) => void
     }
   };
 
-  type TextKey = Exclude<keyof Settings, "labels" | "backups">;
+  type TextKey = Exclude<keyof Settings, "labels" | "backups" | "appearance">;
   const field = (key: TextKey, label: string, browse?: () => void, secret = false) => (
     <div className="field" key={key}>
       <label>{label}</label>
@@ -43,6 +44,8 @@ export default function SettingsView({ onSaved }: { onSaved: (s: Status) => void
 
   return (
     <div className="pane settings">
+      <h3>Appearance</h3>
+      <AppearanceSettings />
       <h3>Data files</h3>
       <p className="muted">Select copies of the kiosk files. Changes are written to these files; copy both back to the kiosk together when done.</p>
       {field("profilePath", "profile.data", () => pickFile("profilePath", "Select profile.data"))}

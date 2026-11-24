@@ -67,11 +67,28 @@ impl Default for BackupSettings {
     }
 }
 
+/// Look of the app: colour theme and text size (the whole window is scaled).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Appearance {
+    /// "system", "light" or "dark".
+    pub theme: String,
+    /// Window zoom, 1.0 = 100 %.
+    pub text_scale: f64,
+}
+
+impl Default for Appearance {
+    fn default() -> Self {
+        Appearance { theme: "system".into(), text_scale: 1.15 }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     pub labels: LabelSettings,
     pub backups: BackupSettings,
+    pub appearance: Appearance,
     /// profile.data (VistaDB 3.5) - legacy `DBfile`
     pub profile_path: String,
     /// inventory.data (ProductLookupCatalog) - legacy `InvDataPath`

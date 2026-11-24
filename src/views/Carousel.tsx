@@ -96,7 +96,7 @@ export default function Carousel({ groups, onDataChanged }: { groups: GroupRow[]
         <div className="form-body">
           <p className="muted note">
             Order: Hit Movies first, then Top 20; within each, newest sort date, then box office. Only titles in stock in the kiosk count, which this app cannot see. If fewer than {view.minItems} qualify the
-            kiosk hides the carousel. Add and Move to front set the sort date to today.
+            kiosk hides the carousel. Add and Move to front set the sort date to now.
           </p>
           {msg && <p className="muted note">{msg}</p>}
           {eligible < view.minItems && <p className="warn note">Only {eligible} flagged titles can show, fewer than {view.minItems}. The kiosk tops up from New Releases (below) or hides the carousel.</p>}

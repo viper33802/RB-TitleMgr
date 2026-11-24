@@ -1,5 +1,6 @@
 import type { ColDef, GridApi, IDatasource } from "ag-grid-community";
 import { AgGridReact } from "ag-grid-react";
+import { useGridTheme } from "../appearance";
 import { useMemo, useRef, useState } from "react";
 import { api, type InvRow } from "../api";
 
@@ -13,6 +14,7 @@ const MODES: { id: Mode; label: string; placeholder: string }[] = [
 ];
 
 export default function Inventory({ enabled, total }: { enabled: boolean; total: number }) {
+  const gridTheme = useGridTheme();
   const gridApi = useRef<GridApi<InvRow> | null>(null);
   const [mode, setMode] = useState<Mode>("barcode");
   const [query, setQuery] = useState("");
@@ -102,6 +104,7 @@ export default function Inventory({ enabled, total }: { enabled: boolean; total:
       <div className="grid">
         {result ? (
           <AgGridReact<InvRow>
+            theme={gridTheme}
             key={`result-${result.label}`}
             rowData={result.rows}
             columnDefs={cols}
@@ -111,6 +114,7 @@ export default function Inventory({ enabled, total }: { enabled: boolean; total:
           />
         ) : (
           <AgGridReact<InvRow>
+            theme={gridTheme}
             key="all"
             columnDefs={cols}
             rowModelType="infinite"

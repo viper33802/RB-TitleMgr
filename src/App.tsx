@@ -6,6 +6,7 @@ import Labels from "./views/Labels";
 import SettingsView from "./views/Settings";
 import Tools from "./views/Tools";
 import Titles from "./views/Titles";
+import { ThemeToggle } from "./appearance";
 import "./App.css";
 
 ModuleRegistry.registerModules([AllCommunityModule]);
@@ -70,6 +71,7 @@ export default function App() {
               ? `${session.newBarcodes + session.reusedBarcodes} barcode change(s) pending - Finish in Add discs`
               : "session open, no barcode changes pending"}
         </span>
+        <ThemeToggle />
       </header>
       <main>
         <section className="view" style={show("Add discs")}>

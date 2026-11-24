@@ -33,6 +33,7 @@ pub fn run() {
             data::get_settings,
             data::save_settings,
             data::status,
+            data::appearance_save,
             data::table_rows,
             data::titles,
             data::title_detail,

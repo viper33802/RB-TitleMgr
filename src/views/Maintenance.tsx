@@ -12,17 +12,20 @@ function Action({ title, help, run, children, onApplied }: { title: string; help
   const [res, setRes] = useState<MaintResult | null>(null);
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState("");
+  const [ok, setOk] = useState(false);
   const go = async (dry: boolean) => {
-    if (!dry && !(await ask(`${res?.message ?? title}.\n\nApply now? A backup is taken first.`, { title, kind: "warning", okLabel: "Apply", cancelLabel: "Cancel" }))) return;
+    if (!dry && res && !(await ask(`Change ${res.count.toLocaleString()} ${res.noun}: ${res.change}?\n\nA backup is taken first.`, { title, kind: "warning", okLabel: "Apply", cancelLabel: "Cancel" }))) return;
     setBusy(dry ? "Counting..." : "Applying...");
     setMsg("");
     try {
       const r = await run(dry);
       setRes(dry ? r : null);
       setMsg(dry ? "" : r.message);
+      setOk(!dry);
       if (!dry) onApplied();
     } catch (e) {
       setMsg(String(e));
+      setOk(false);
     } finally {
       setBusy("");
     }
@@ -42,12 +45,12 @@ function Action({ title, help, run, children, onApplied }: { title: string; help
       <p className="muted">{help}</p>
       {children}
       {res && (
-        <p>
+        <p className={res.count ? "warn" : "muted"}>
           {res.message}
           {res.sample.length > 0 && <span className="muted"> (e.g. {res.sample.join(", ")})</span>}
         </p>
       )}
-      {msg && <p className={msg.startsWith("maintenance:") ? "ok" : "error"}>{msg}</p>}
+      {msg && <p className={ok ? "ok" : "error"}>{msg}</p>}
     </div>
   );
 }

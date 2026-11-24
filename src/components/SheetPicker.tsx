@@ -33,19 +33,19 @@ export default function SheetPicker({
           cx={cx}
           cy={cy}
           r={r}
-          fill={l ? "#eef1f5" : "#fff"}
-          stroke={isTarget ? "var(--accent)" : l ? "#7b8494" : "#b8bec8"}
+          fill={l ? "var(--label-used)" : "var(--label)"}
+          stroke={isTarget ? "var(--accent)" : l ? "var(--label-edge-used)" : "var(--label-edge)"}
           strokeWidth={isTarget ? 0.06 : 0.02}
         />
         {fmt && (
           <circle cx={cx} cy={cy} r={r - 0.09} fill="none" stroke={rgbCss(fmt.rgb)} strokeWidth={0.14} opacity={fmt.rgb.every((c) => c > 240) ? 0 : 0.9} />
         )}
-        <circle cx={cx} cy={cy} r={SHEET.hole / 2} fill="none" stroke="#b8bec8" strokeWidth={0.015} />
-        <text x={cx} y={cy - r + 0.32} textAnchor="middle" fontSize={0.2} fill={isTarget ? "var(--accent)" : "#6b7280"} fontWeight={isTarget ? 700 : 400}>
+        <circle cx={cx} cy={cy} r={SHEET.hole / 2} fill="none" stroke="var(--label-edge)" strokeWidth={0.015} />
+        <text x={cx} y={cy - r + 0.32} textAnchor="middle" fontSize={0.2} fill={isTarget ? "var(--accent)" : "var(--muted)"} fontWeight={isTarget ? 700 : 400}>
           {p}
         </text>
         {l && (
-          <text x={cx} y={cy + r - 0.2} textAnchor="middle" fontSize={0.17} fill="#1d2330">
+          <text x={cx} y={cy + r - 0.2} textAnchor="middle" fontSize={0.17} fill="var(--label-text)">
             {l.barcode}
           </text>
         )}
@@ -54,7 +54,7 @@ export default function SheetPicker({
   }
   return (
     <svg className="sheet-picker" viewBox={`-0.1 -0.1 ${SHEET.w + 0.2} ${SHEET.h + 0.2}`} role="img" aria-label="SLS12 label sheet">
-      <rect x={0} y={0} width={SHEET.w} height={SHEET.h} fill="#f3f4f6" stroke="#c9ced6" strokeWidth={0.02} rx={0.05} />
+      <rect x={0} y={0} width={SHEET.w} height={SHEET.h} fill="var(--paper)" stroke="var(--paper-edge)" strokeWidth={0.02} rx={0.05} />
       {cells}
     </svg>
   );

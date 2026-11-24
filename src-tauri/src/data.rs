@@ -149,6 +149,15 @@ pub fn save_settings(app: AppHandle, state: State<Shared>, settings: Settings) -
     Ok(status_of(&st))
 }
 
+/// Saves only the appearance part (no data files are re-opened).
+#[tauri::command(async)]
+pub fn appearance_save(app: AppHandle, appearance: settings::Appearance) -> CmdResult<()> {
+    let mut s = settings::load(&app);
+    s.appearance = appearance;
+    settings::save(&app, &s)?;
+    Ok(())
+}
+
 #[tauri::command(async)]
 pub fn status(state: State<Shared>) -> CmdResult<Status> {
     let st = state.read().map_err(err)?;
