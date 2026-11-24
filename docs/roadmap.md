@@ -30,7 +30,7 @@ The app runs on a separate device against copies of the kiosk files (see `docs/w
 - **Tools > DB maintenance** (planned):
   - inventory.data (decided; the kiosk never writes this file, so its statuses and counts are a frozen Redbox snapshot):
     - **Clear stale thinning statuses**: Thinned (3), Rebalancing (7) and Redeployment (8) -> Known across the whole file. These are Redbox thin orders that would get reused barcodes pulled. In-place updates, no rewrite.
-    - **Damaged, WrongTitle, Fraud (and PR1/PR2) are never cleared globally**: they protect against vending a bad original disc. They are cleared only when a barcode is reused (see `docs/workflow.md`).
+    - **Damaged, WrongTitle, Fraud (and PR1/PR2, believed to be promotion statuses; unused by the kiosk code and absent from the sample) are never cleared globally**: they protect against vending a bad original disc. They are cleared only when a barcode is reused (see `docs/workflow.md`).
     - **Reset rental counts**: available, optionally scoped (title / barcode range / status), not a default. Counts are the only wear indicator for original Redbox discs.
   - profile.data: clear the carousel (genres 1020 / 1093, restore sort_date = release_date).
   - profile.data: clear title `do_not_rent_date`, and other unwanted record values (generic "remove/blank field X across table Y" with preview of affected rows).
