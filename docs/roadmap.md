@@ -11,7 +11,7 @@
 The app runs on a separate device against copies of the kiosk files (see `docs/workflow.md`), so there is no live-file contention. Writes go to the selected files; backups and crash safety are described in `docs/backups.md`. (Findings kept for reference: `Archive.Open` holds `inventory.data` with `FileShare.Read`, `MemoryArchive.Open` loads it into RAM; VistaDB's open mode comes from the kiosk connection string.)
 
 ## Research
-- How the kiosk (`Redbox.Rental.Services.dll` 1.88.0.80, community build) uses each field of profile.data and inventory.data: `docs/kiosk-data-usage.md`. Finding to act on: product types 20 (PS5), 21 (Xbox Series X/S) and 22 (3D Blu-ray) load as DVD on the kiosk (Model `TitleType` enum stops at 19), so the app must warn before creating them. NC-17 (27) has no kiosk rating label. Writes must validate dates (`yyyyMMdd` / `yyyyMMddHHmmss`) because the kiosk skips a whole title on one bad value. Poster changes need a new image name. With the community Data DLL the kiosk re-reads profile.data every 120 s, so copy-back can be a temp-name copy plus rename. A stale `RapidStatus.active` on the kiosk overrides inventory.data.
+- How the kiosk (`Redbox.Rental.Services.dll` 1.88.0.80, community build) uses each field of profile.data and inventory.data: `docs/kiosk-data-usage.md`. Finding to act on: product types 20 (PS5), 21 (Xbox Series X/S) and 22 (3D Blu-ray) load as DVD on the kiosk (Model `TitleType` enum stops at 19), so the app must warn before creating them. NC-17 (27) has no kiosk rating label. No app-side `RapidStatus.active` check (the app has no kiosk access); removing a stale one is a manual kiosk step. Writes must validate dates (`yyyyMMdd` / `yyyyMMddHHmmss`) because the kiosk skips a whole title on one bad value. Poster changes need a new image name. With the community Data DLL the kiosk re-reads profile.data every 120 s, so copy-back can be a temp-name copy plus rename. A stale `RapidStatus.active` on the kiosk overrides inventory.data.
 
 ## Next (ordered for the primary workflow in docs/workflow.md)
 1. ~~VistaDB writer~~ - **done**: inserts + updates byte-identical to the engine (`crates/vistadb3`, `tests/writer_oracle.rs`).
@@ -28,7 +28,10 @@ The app runs on a separate device against copies of the kiosk files (see `docs/w
 - **Backups** (Settings > Backups): on by default, can be turned off; keep 50 and/or 2 GB; one full compressed copy of the oldest backup; folder in the app data folder with an Open folder link.
 - **Keep the raw DB browsers in the final app** for long-term troubleshooting: the generic table browser (every profile.data table, record fields flattened, raw record text) and the full inventory.data grid. Eventually move them under a **Tools** section rather than top-level tabs.
 - **Tools > DB maintenance** (planned):
-  - inventory.data: clear rental counts (TotalRentalCount -> 0), clear barcode statuses (status -> Known), optionally scoped to a title / barcode range / status.
+  - inventory.data (decided; the kiosk never writes this file, so its statuses and counts are a frozen Redbox snapshot):
+    - **Clear stale thinning statuses**: Thinned (3), Rebalancing (7) and Redeployment (8) -> Known across the whole file. These are Redbox thin orders that would get reused barcodes pulled. In-place updates, no rewrite.
+    - **Damaged, WrongTitle, Fraud (and PR1/PR2) are never cleared globally**: they protect against vending a bad original disc. They are cleared only when a barcode is reused (see `docs/workflow.md`).
+    - **Reset rental counts**: available, optionally scoped (title / barcode range / status), not a default. Counts are the only wear indicator for original Redbox discs.
   - profile.data: clear the carousel (genres 1020 / 1093, restore sort_date = release_date).
   - profile.data: clear title `do_not_rent_date`, and other unwanted record values (generic "remove/blank field X across table Y" with preview of affected rows).
   - Every maintenance action: dry-run count first, backup snapshot first, then journaled writes.

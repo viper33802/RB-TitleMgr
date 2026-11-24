@@ -86,6 +86,7 @@ The kiosk's featured carousel is driven by genres: **1020 "Hit Movies"** and **1
 
 ## Barcodes (inventory.data)
 - **Suitable existing barcode (decided):** status **Known** only (never WrongTitle, Damaged, Thinned, PR1, PR2, Fraud, Rebalancing, Redeployment), **lowest rental count first**, and not already on the current sheet or used earlier in the session. Suitable ones are offered first, best pick preselected; unsuitable ones are shown greyed with their status for reference.
+- **Reusing a barcode (decided):** the record is rewritten in place with the new title, status **Known** and rental count **0**. That clears a Damaged / WrongTitle / Fraud / PR1 / PR2 flag, which described the old disc. Those flags are cleared only this way, never globally.
 - New barcode: next free from the configured start (legacy 200000000), skipping barcodes already on the sheet; record = (barcode, TitleId, Known, 0 rentals).
 
 ## Open questions
