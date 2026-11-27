@@ -37,7 +37,7 @@
 | inventory.data | `crates/plc-archive` - native Rust reader/writer (memory-mapped) |
 | HTTP | `reqwest` + `serde_json` |
 | Labels | Rust DataMatrix + PDF crates (8x18 rectangular output to be verified against pylibdmtx) |
-| CI / packaging | GitHub Actions matrix (windows, macos, ubuntu runners); Tauri bundler |
+| CI / packaging | Gitea Actions (`.gitea/workflows/`) on git.lunatick.dedyn.io, act_runner per OS (windows, macos, linux); Tauri bundler |
 
 ## VistaDB 3 reverse-engineering
 No public spec or reader exists. Observations from the sample `profile.data`:
