@@ -21,30 +21,12 @@ pub struct LabelSettings {
 
 impl Default for LabelSettings {
     fn default() -> Self {
-        let map = [
-            ("DVD", 1),
-            ("DigitalCode", 1),
-            ("Blu-ray", 2),
-            ("3D Blu-Ray", 2),
-            ("4K UHD", 3),
-            ("Wii", 4),
-            ("Wii U", 4),
-            ("DS", 4),
-            ("Nintendo Switch", 4),
-            ("Xbox 360", 5),
-            ("Xbox One", 5),
-            ("Xbox Series X/S", 5),
-            ("PS2", 6),
-            ("PS3", 6),
-            ("PS4", 6),
-            ("PS5", 6),
-            ("PSP", 6),
-            ("PC", 1),
-        ];
+        let movies = [("DVD", 1), ("DigitalCode", 1), ("Blu-ray", 2), ("3D Blu-Ray", 2), ("4K UHD", 3)];
+        let games = crate::catalog::GAME_PLATFORMS.iter().map(|p| (p.name, p.label_format));
         LabelSettings {
             layout: labels::Layout::default(),
             formats: labels::default_formats(),
-            type_formats: map.iter().map(|(k, v)| (k.to_string(), *v)).collect(),
+            type_formats: movies.into_iter().chain(games).map(|(k, v)| (k.to_string(), v)).collect(),
             barcode_start: "200000000".into(),
         }
     }

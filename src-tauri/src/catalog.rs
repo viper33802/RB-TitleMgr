@@ -16,8 +16,46 @@ pub const MOVIES: i64 = 1;
 pub const GAMES: i64 = 2;
 /// Types the kiosk's `TitleType` enum defines (Redbox.Rental.Model); others load as DVD.
 const KIOSK_TYPES: [i64; 16] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 17, 18, 19, 0];
-/// Game types the kiosk can show (enable flags exist for these).
-const KIOSK_GAME_TYPES: [i64; 7] = [3, 5, 7, 10, 11, 12, 18];
+
+/// A game platform: the one place to add a platform or change what the kiosk supports (#8).
+/// Adding one: add a row here and make sure profile.data has a ProductType with this name
+/// (the ModTool, #9, adds missing ones). When a modded kiosk DLL learns to show it, set
+/// `kiosk_shows` (and add the id to `KIOSK_TYPES` if the TitleType enum gained it).
+pub struct Platform {
+    /// ProductType name in profile.data; IGDB matches and label formats go by this name.
+    pub name: &'static str,
+    /// product_type_id in Redbox's profile.data (= kiosk TitleType).
+    pub type_id: i64,
+    /// IGDB platform ids sold on this platform's discs. VR headsets map to the console whose
+    /// discs their games ship on (PS VR -> PS4, PS VR2 -> PS5); PC-only VR (SteamVR, WMR,
+    /// Oculus) has no discs and is left out.
+    pub igdb: &'static [i64],
+    /// The stock kiosk shows games for it (a GameEnable* config flag exists).
+    pub kiosk_shows: bool,
+    /// Default label media format id (Labels settings can override per type name).
+    pub label_format: u32,
+}
+
+pub const GAME_PLATFORMS: [Platform; 13] = [
+    Platform { name: "Xbox 360", type_id: 3, igdb: &[12], kiosk_shows: true, label_format: 5 },
+    Platform { name: "PS2", type_id: 4, igdb: &[8], kiosk_shows: false, label_format: 6 },
+    Platform { name: "PS3", type_id: 5, igdb: &[9], kiosk_shows: true, label_format: 6 },
+    Platform { name: "PSP", type_id: 6, igdb: &[38], kiosk_shows: false, label_format: 6 },
+    Platform { name: "Wii", type_id: 7, igdb: &[5], kiosk_shows: true, label_format: 4 },
+    Platform { name: "DS", type_id: 8, igdb: &[159, 137, 37], kiosk_shows: false, label_format: 4 },
+    Platform { name: "PC", type_id: 9, igdb: &[3, 6, 14], kiosk_shows: false, label_format: 1 },
+    Platform { name: "Wii U", type_id: 10, igdb: &[41], kiosk_shows: true, label_format: 4 },
+    Platform { name: "PS4", type_id: 11, igdb: &[48, 165], kiosk_shows: true, label_format: 6 },
+    Platform { name: "Xbox One", type_id: 12, igdb: &[49], kiosk_shows: true, label_format: 5 },
+    Platform { name: "Nintendo Switch", type_id: 18, igdb: &[130, 508], kiosk_shows: true, label_format: 4 },
+    // In Redbox-era profile.data, but the stock kiosk loads them as DVD (TitleType stops at 19)
+    Platform { name: "PS5", type_id: 20, igdb: &[167, 390], kiosk_shows: false, label_format: 6 },
+    Platform { name: "Xbox Series X/S", type_id: 21, igdb: &[169], kiosk_shows: false, label_format: 5 },
+];
+
+fn kiosk_shows_game(type_id: i64) -> bool {
+    GAME_PLATFORMS.iter().any(|p| p.type_id == type_id && p.kiosk_shows)
+}
 /// Rating ids with a kiosk label (Redbox.Rental.Model `Ratings`).
 const KIOSK_RATINGS: [i64; 19] = [5, 6, 7, 8, 10, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26];
 /// Field order of Redbox's own ProductCatalog records.
@@ -124,7 +162,7 @@ pub fn type_warning(type_id: i64, family: i64) -> Option<String> {
     if !KIOSK_TYPES.contains(&type_id) {
         return Some("The kiosk software does not know this format and will show these titles as DVD movies.".into());
     }
-    if family == GAMES && !KIOSK_GAME_TYPES.contains(&type_id) {
+    if family == GAMES && !kiosk_shows_game(type_id) {
         return Some("The kiosk never shows games for this platform.".into());
     }
     if type_id == 17 {
@@ -1207,6 +1245,10 @@ mod tests {
         let game = TitleSpec { product_type_id: 18, title: "Game".into(), rating_id: 15, release_date: "2020-01-01".into(), ..Default::default() };
         let p = plan_new_title(&db, &game, None, &HashSet::new()).unwrap();
         assert_eq!(p.result.long_name, "Game Nintendo Switch");
+        // #8: GAME_PLATFORMS ids and names match Redbox's ProductType table
+        for p in &GAME_PLATFORMS {
+            assert_eq!(type_family(&db, p.type_id).unwrap(), (p.name.to_string(), GAMES), "{}", p.name);
+        }
         assert_eq!(p.ops.len(), 1);
         // #15: a game type sent for a movie (or the other way round) is refused when family is given
         let wrong = TitleSpec { family: Some(MOVIES), ..game.clone() };

@@ -219,7 +219,7 @@ export default function NewTitleForm({
           <p className="muted note">Pick the match to fill the form, or <a href="#" className="link" onClick={(e) => (e.preventDefault(), setHits(null))}>fill it in by hand</a>.</p>
           <ul className="hits big">
             {hits.map((h) => (
-              <li key={`${h.id}-${h.platform}`} onClick={() => pick(h)} className={family === 2 && h.productTypeId == null ? "muted" : ""}>
+              <li key={`${h.id}-${h.platform}`} onClick={() => pick(h)}>
                 <span>{h.title}</span>
                 <span className="muted">
                   {h.year}

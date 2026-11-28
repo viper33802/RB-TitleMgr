@@ -29,6 +29,11 @@ The app runs on a separate device against copies of the kiosk files (see `docs/w
 ## Open
 - Run the TMDB / IGDB lookups against the live APIs with real keys (the build environment has no access to them; the request flow is tested against a local mock via `RBTM_TMDB_URL` / `RBTM_TMDB_IMG` / `RBTM_IGDB_URL` / `RBTM_IGDB_IMG` / `RBTM_TWITCH_URL`).
 - First real session on copies of the kiosk files, then on the kiosk.
+- **New game platforms / ModTool** (#8, #9). Plan:
+  - `catalog::GAME_PLATFORMS` is the single list of game platforms: ProductType name and id, IGDB platform ids, whether the stock kiosk shows it, default label format. Adding a platform is one row there.
+  - profile.data's ProductType table decides what the Platform dropdown offers. PS5 (20) and Xbox Series X/S (21) are already in Redbox's file and can be picked today; the form warns that the stock kiosk loads them as DVD.
+  - ModTool: adds missing ProductType rows to profile.data and teaches `Redbox.Rental.Services.dll` / the Model `TitleType` enum the new ids. After that, set `kiosk_shows` (and `KIOSK_TYPES`) for those platforms so the warnings go away. Open question: how TitleManager detects a modded kiosk DLL instead of a code change.
+  - VR is a requirement, not a platform: VR games ship on the console's discs (PS VR -> PS4, PS VR2 -> PS5; PC-only VR has no discs). Redbox already models accessory requirements as `sub_platform_id` (SubPlatform table: "PS4 Move Required", "Kinect Compatible", ...). Plan: ModTool or a Maintenance action adds "PlayStation VR Required" / "PlayStation VR2 Required" rows; TitleManager gets a "Requires" picker fed from the SubPlatform table, pre-set from IGDB when the game is on PS VR / PS VR2. Unverified: whether the kiosk shows a badge for a SubPlatform id it didn't ship with (check in the Rental DLL decompile).
 
 ## UI decisions
 - SLS12 labels are donuts: the 15 mm die-cut centre dot is waste, so the title code is printed on it for tracking.
