@@ -218,7 +218,7 @@ pub fn create_title(
     };
     let plan = {
         let st = state.read().map_err(err)?;
-        catalog::plan_new_title(st.db.as_ref().ok_or("profile.data is not open")?, &spec, poster.as_ref())?
+        catalog::plan_new_title(st.db.as_ref().ok_or("profile.data is not open")?, &spec, poster.as_ref(), &st.inventory_title_ids())?
     };
     apply_plan(&app, &backups, &state, &sessions, &plan)?;
     Ok(plan.result)
@@ -235,7 +235,7 @@ pub fn add_format(
 ) -> Res<PlanResult> {
     let plan = {
         let st = state.read().map_err(err)?;
-        catalog::plan_add_format(st.db.as_ref().ok_or("profile.data is not open")?, member_id, product_type_id)?
+        catalog::plan_add_format(st.db.as_ref().ok_or("profile.data is not open")?, member_id, product_type_id, &st.inventory_title_ids())?
     };
     apply_plan(&app, &backups, &state, &sessions, &plan)?;
     Ok(plan.result)

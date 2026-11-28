@@ -150,7 +150,9 @@ pub fn movie_prefix(type_id: i64) -> Option<i64> {
     }
 }
 
-/// First free 2XXXXX group whose last 5 digits are unused by any 3/4/9XXXXX catalog id.
+/// First free 2XXXXX group whose last 5 digits are unused by any 3/4/9XXXXX id.
+/// `catalog` is every id that is taken: ProductCatalog keys plus title ids inventory.data uses
+/// (see [`taken_ids`]).
 pub fn new_movie_group_id(groups: &HashSet<i64>, catalog: &HashSet<i64>) -> Res<i64> {
     (200_000..300_000)
         .find(|g| {
@@ -160,18 +162,33 @@ pub fn new_movie_group_id(groups: &HashSet<i64>, catalog: &HashSet<i64>) -> Res<
         .ok_or_else(|| "no free movie group id left in 200000-299999".into())
 }
 
-/// Catalog id for a movie format in `group_id` (legacy rules).
-pub fn format_product_id(group_id: i64, type_id: i64, groups: &HashSet<i64>, catalog: &HashSet<i64>) -> Res<i64> {
+/// Catalog id for a movie format in `group_id` (legacy rules). `catalog` is the ProductCatalog
+/// keys; `in_use` the title ids inventory.data has records for (never handed out, #14).
+pub fn format_product_id(group_id: i64, type_id: i64, groups: &HashSet<i64>, catalog: &HashSet<i64>, in_use: &HashSet<i64>) -> Res<i64> {
     let prefix = movie_prefix(type_id).ok_or("only DVD, Blu-ray and 4K UHD can be added to a movie group")?;
     if (200_000..300_000).contains(&group_id) {
         let id = prefix * 100_000 + group_id % 100_000;
         if catalog.contains(&id) {
             return Err(format!("catalog id {id} for this format already exists"));
         }
+        if in_use.contains(&id) {
+            return Err(format!(
+                "catalog id {id} for this format has no catalog entry but inventory.data still has discs for it \
+                 (left over from a removed title); those discs would rent as this format. \
+                 Check Tools -> Maintenance -> Integrity check (orphaned barcodes)"
+            ));
+        }
         return Ok(id);
     }
-    // legacy short group keys: first free id 1000-29999 in both tables
-    (1000..30_000).find(|k| !groups.contains(k) && !catalog.contains(k)).ok_or_else(|| "no free legacy id left in 1000-29999".into())
+    // legacy short group keys: first free id 1000-29999 in both tables (and not in inventory.data)
+    (1000..30_000).find(|k| !groups.contains(k) && !catalog.contains(k) && !in_use.contains(k)).ok_or_else(|| "no free legacy id left in 1000-29999".into())
+}
+
+/// ProductCatalog keys plus every title id inventory.data has records for. A title deleted by
+/// the legacy app (or by hand) can leave barcodes behind; giving its id to a new title would make
+/// all of those discs rent as the new title (#14).
+pub fn taken_ids(catalog: &HashSet<i64>, in_use: &HashSet<i64>) -> HashSet<i64> {
+    catalog.union(in_use).copied().collect()
 }
 
 pub fn new_game_id(catalog: &HashSet<i64>) -> Res<i64> {
@@ -420,7 +437,9 @@ fn cache_op(db: &Database, p: &Poster) -> Option<Op> {
 }
 
 /// New movie (group + catalog entry for one format + TitleRollupXREF) or new game (catalog only).
-pub fn plan_new_title(db: &Database, s: &TitleSpec, poster: Option<&Poster>) -> Res<Plan> {
+///
+/// `in_use`: title ids that inventory.data has records for. They are never handed out (#14).
+pub fn plan_new_title(db: &Database, s: &TitleSpec, poster: Option<&Poster>, in_use: &HashSet<i64>) -> Res<Plan> {
     let title = s.title.trim();
     if title.is_empty() {
         return Err("enter a title".into());
@@ -447,8 +466,8 @@ pub fn plan_new_title(db: &Database, s: &TitleSpec, poster: Option<&Poster>) -> 
                 return Err(format!("new movies can be DVD, Blu-ray or 4K UHD, not {type_name}"));
             }
             let groups = key_set(db, "ProductGroup");
-            let group_id = new_movie_group_id(&groups, &catalog)?;
-            let id = format_product_id(group_id, s.product_type_id, &groups, &catalog)?;
+            let group_id = new_movie_group_id(&groups, &taken_ids(&catalog, in_use))?;
+            let id = format_product_id(group_id, s.product_type_id, &groups, &catalog, in_use)?;
             let suffix = format_suffix(s.product_type_id);
             let long_name = format!("{title}{suffix}");
             let rec = catalog_record(id, s.product_type_id, &long_name, &format!("{}{suffix}", strip_article(title)), &image, s, &date, false);
@@ -463,7 +482,7 @@ pub fn plan_new_title(db: &Database, s: &TitleSpec, poster: Option<&Poster>) -> 
             PlanResult { product_id: id, group_id: Some(group_id), long_name, summary: format!("new movie {id} in new group {group_id}") }
         }
         GAMES => {
-            let id = new_game_id(&catalog)?;
+            let id = new_game_id(&taken_ids(&catalog, in_use))?;
             let long_name = format!("{title} {type_name}");
             let rec = catalog_record(id, s.product_type_id, &long_name, &long_name, &image, s, &date, true);
             ops.push(kv("ProductCatalog", id.to_string(), &rec, true));
@@ -484,7 +503,8 @@ fn xref_op(product_id: i64, group_id: i64) -> Op {
 
 /// Adds a movie format to the rollup group of `member_id`: a copy of a member's catalog record
 /// (the DVD if there is one) with the new id, type and name, plus the group update and XREF.
-pub fn plan_add_format(db: &Database, member_id: i64, type_id: i64) -> Res<Plan> {
+/// `in_use`: title ids that inventory.data has records for (see [`plan_new_title`]).
+pub fn plan_add_format(db: &Database, member_id: i64, type_id: i64, in_use: &HashSet<i64>) -> Res<Plan> {
     let (type_name, family) = type_family(db, type_id)?;
     if family != MOVIES || movie_prefix(type_id).is_none() {
         return Err(format!("only DVD, Blu-ray and 4K UHD can be added to a group, not {type_name}"));
@@ -507,7 +527,7 @@ pub fn plan_add_format(db: &Database, member_id: i64, type_id: i64) -> Res<Plan>
         .ok_or("the group has no catalog entries to copy from")?;
     let catalog = key_set(db, "ProductCatalog");
     let groups = key_set(db, "ProductGroup");
-    let id = format_product_id(group_id, type_id, &groups, &catalog)?;
+    let id = format_product_id(group_id, type_id, &groups, &catalog, in_use)?;
     let base_name = {
         let g = rbrecord::decode_str(&text_raw(&group, "product_group_name"));
         if g.trim().is_empty() { base_title(&rbrecord::decode_str(&text_raw(src, "long_name"))).to_string() } else { g }
@@ -989,13 +1009,21 @@ mod tests {
     fn ids() {
         let groups: HashSet<i64> = [200000, 200001].into();
         let catalog: HashSet<i64> = [300002, 400003].into();
+        let none = HashSet::new();
         assert_eq!(new_movie_group_id(&groups, &catalog).unwrap(), 200004);
-        assert_eq!(format_product_id(212345, BLURAY, &groups, &catalog).unwrap(), 412345);
-        assert!(format_product_id(200002, DVD, &groups, &catalog).is_err());
+        assert_eq!(format_product_id(212345, BLURAY, &groups, &catalog, &none).unwrap(), 412345);
+        assert!(format_product_id(200002, DVD, &groups, &catalog, &none).is_err());
         let legacy: HashSet<i64> = [1000, 1001].into();
-        assert_eq!(format_product_id(1500, UHD, &legacy, &[1002].into()).unwrap(), 1003);
+        assert_eq!(format_product_id(1500, UHD, &legacy, &[1002].into(), &none).unwrap(), 1003);
         assert_eq!(new_game_id(&[500000].into()).unwrap(), 500001);
-        assert!(format_product_id(212345, 3, &groups, &catalog).is_err());
+        assert!(format_product_id(212345, 3, &groups, &catalog, &none).is_err());
+        // #14: ids that inventory.data still points to are never handed out
+        let inv: HashSet<i64> = [300004, 1003, 500001].into();
+        assert_eq!(new_movie_group_id(&groups, &taken_ids(&catalog, &inv)).unwrap(), 200005);
+        let e = format_product_id(200004, DVD, &groups, &catalog, &inv).unwrap_err();
+        assert!(e.contains("inventory.data still has discs"), "{e}");
+        assert_eq!(format_product_id(1500, UHD, &legacy, &[1002].into(), &inv).unwrap(), 1004);
+        assert_eq!(new_game_id(&taken_ids(&[500000].into(), &inv)).unwrap(), 500002);
     }
 
     #[test]
@@ -1088,7 +1116,7 @@ mod tests {
         let db = Database::open(&path).unwrap();
         // Doctor Strange 1000 is in a rollup group; add 4K
         let (gid, _) = rollup_group(&db, 1000).unwrap();
-        let p = plan_add_format(&db, 1000, UHD).unwrap();
+        let p = plan_add_format(&db, 1000, UHD, &HashSet::new()).unwrap();
         assert_eq!(p.result.group_id, Some(gid));
         assert!(p.result.long_name.ends_with(" (4K UHD)"), "{}", p.result.long_name);
         assert_eq!(p.ops.len(), 3);
@@ -1105,7 +1133,7 @@ mod tests {
             box_office_gross: 12.3456,
             ..Default::default()
         };
-        let p = plan_new_title(&db, &spec, None).unwrap();
+        let p = plan_new_title(&db, &spec, None, &HashSet::new()).unwrap();
         assert_eq!(p.result.long_name, "The Test Movie (Blu-ray)");
         let id = p.result.product_id;
         assert!((400_000..500_000).contains(&id));
@@ -1114,7 +1142,7 @@ mod tests {
         assert!(v.starts_with(&format!("{{ product_id = {id} , stars = 1 , running_time = \"1:42\" , starring = {{ \"A\" , \"B \\\"Q\\\"\" }}")), "{v}");
         assert!(v.contains(r#"sort_name = "Test Movie (Blu-ray)""#) && v.contains(r#"genres = { [1000] = true , [1004] = true }"#) && v.contains("box_office_gross = 12.346"), "{v}");
         let game = TitleSpec { product_type_id: 18, title: "Game".into(), rating_id: 15, release_date: "2020-01-01".into(), ..Default::default() };
-        let p = plan_new_title(&db, &game, None).unwrap();
+        let p = plan_new_title(&db, &game, None, &HashSet::new()).unwrap();
         assert_eq!(p.result.long_name, "Game Nintendo Switch");
         assert_eq!(p.ops.len(), 1);
     }

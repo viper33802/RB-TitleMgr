@@ -197,6 +197,8 @@ export type CheckReport = {
   inventoryRecords: number;
   inventorySorted: boolean;
   duplicateBarcodes: string[];
+  orphanRecords: number;
+  orphanTitles: { titleId: number; records: number }[];
   problems: string[];
 };
 

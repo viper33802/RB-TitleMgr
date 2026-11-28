@@ -263,6 +263,15 @@ impl Archive {
             .collect()
     }
 
+    /// Record count per TitleId (one pass over the archive).
+    pub fn title_counts(&self) -> std::collections::HashMap<u32, u64> {
+        let mut m = std::collections::HashMap::new();
+        for i in 0..self.len() {
+            *m.entry(u32::from_le_bytes(self.rec(i)[9..13].try_into().unwrap())).or_insert(0) += 1;
+        }
+        m
+    }
+
     /// All records whose TitleId is in `ids` (one pass over the archive).
     pub fn find_by_titles(&self, ids: &std::collections::HashSet<u32>, limit: usize) -> (Vec<(u64, Inventory)>, u64) {
         let mut out = Vec::new();

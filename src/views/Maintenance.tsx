@@ -170,6 +170,13 @@ export default function Maintenance({ tables, onDataChanged }: { tables: string[
                   {check.duplicateBarcodes.length} duplicate barcode(s) from Redbox's export (harmless): {check.duplicateBarcodes.slice(0, 30).join(", ")}
                 </p>
               )}
+              {check.orphanRecords > 0 && (
+                <p className="muted">
+                  {check.orphanRecords.toLocaleString()} barcode(s) point to {check.orphanTitles.length >= 50 ? "50+" : check.orphanTitles.length} title id(s) that profile.data has no
+                  entry for (left over from removed titles). The kiosk can't rent them, and new titles never reuse these ids. Title id (barcodes):{" "}
+                  {check.orphanTitles.map((o) => `${o.titleId} (${o.records.toLocaleString()})`).join(", ")}
+                </p>
+              )}
             </>
           )}
         </div>

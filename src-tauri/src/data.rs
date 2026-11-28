@@ -44,6 +44,12 @@ impl AppState {
         self.inv.as_ref()
     }
 
+    /// Title ids that inventory.data has records for (one pass; empty if it is not open).
+    /// New titles never get one of these ids, even when profile.data has no entry for it (#14).
+    pub(crate) fn inventory_title_ids(&self) -> std::collections::HashSet<i64> {
+        self.inv.as_ref().map(|a| a.title_counts().into_keys().map(i64::from).collect()).unwrap_or_default()
+    }
+
     pub(crate) fn load_title_names(&mut self) {
         self.title_names = self
             .db

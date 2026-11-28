@@ -297,7 +297,18 @@ pub struct CheckReport {
     pub inventory_records: u64,
     pub inventory_sorted: bool,
     pub duplicate_barcodes: Vec<String>,
+    /// inventory.data records whose title id has no ProductCatalog entry (#14).
+    pub orphan_records: u64,
+    /// Up to 50 of those title ids with their record counts, most records first.
+    pub orphan_titles: Vec<OrphanTitle>,
     pub problems: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OrphanTitle {
+    pub title_id: u32,
+    pub records: u64,
 }
 
 /// Integrity check of both files (read-only).
@@ -348,6 +359,18 @@ pub fn maint_check(state: State<Shared>) -> Res<CheckReport> {
                 rep.duplicate_barcodes = d.iter().take(100).filter_map(|i| a.get(*i)).map(|r| r.barcode).collect();
             }
             Err(i) => rep.problems.push(format!("inventory.data is out of order at record {i}")),
+        }
+        if st.db.is_some() {
+            let mut orphans: Vec<OrphanTitle> = a
+                .title_counts()
+                .into_iter()
+                .filter(|(t, _)| !st.title_names.contains_key(t))
+                .map(|(title_id, records)| OrphanTitle { title_id, records })
+                .collect();
+            orphans.sort_by(|x, y| y.records.cmp(&x.records).then(x.title_id.cmp(&y.title_id)));
+            rep.orphan_records = orphans.iter().map(|o| o.records).sum();
+            orphans.truncate(50);
+            rep.orphan_titles = orphans;
         }
     } else {
         rep.problems.push("inventory.data is not open".into());

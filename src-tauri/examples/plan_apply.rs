@@ -40,14 +40,14 @@ fn main() {
         box_office_gross: 12.5,
         ..Default::default()
     };
-    let p1 = { let db = Database::open(path).unwrap(); catalog::plan_new_title(&db, &spec, Some(&poster)).unwrap() };
+    let p1 = { let db = Database::open(path).unwrap(); catalog::plan_new_title(&db, &spec, Some(&poster), &Default::default()).unwrap() };
     apply(path, &p1);
-    let p2 = { let db = Database::open(path).unwrap(); catalog::plan_add_format(&db, p1.result.product_id, catalog::BLURAY).unwrap() };
+    let p2 = { let db = Database::open(path).unwrap(); catalog::plan_add_format(&db, p1.result.product_id, catalog::BLURAY, &Default::default()).unwrap() };
     apply(path, &p2);
-    let p3 = { let db = Database::open(path).unwrap(); catalog::plan_add_format(&db, 1000, catalog::UHD).unwrap() };
+    let p3 = { let db = Database::open(path).unwrap(); catalog::plan_add_format(&db, 1000, catalog::UHD, &Default::default()).unwrap() };
     apply(path, &p3);
     let game = TitleSpec { product_type_id: 18, title: "Oracle Game".into(), rating_id: 15, genres: vec![1026], release_date: "2020-01-01".into(), ..Default::default() };
-    let p4 = { let db = Database::open(path).unwrap(); catalog::plan_new_title(&db, &game, None).unwrap() };
+    let p4 = { let db = Database::open(path).unwrap(); catalog::plan_new_title(&db, &game, None, &Default::default()).unwrap() };
     apply(path, &p4);
     let db = Database::open(path).unwrap();
     let rep = db.verify_reencode().unwrap();
