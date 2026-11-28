@@ -217,6 +217,7 @@ button.big { font-size: 16px; padding: 9px 22px; }
 .banner.error-banner { border-color: var(--accent); border-width: 2px; }
 .banner.error-banner strong { color: var(--accent); }
 .app-banner { margin: 6px 8px 0; flex: none; }
+.help-tip { cursor: help; color: var(--muted); font-size: 13px; margin-left: 4px; user-select: none; }
 .conflicts { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
 .log { list-style: none; margin: 0; padding: 0; font-size: 13px; display: flex; flex-direction: column; gap: 3px; }
 .disc-session .form-body { gap: 8px; }

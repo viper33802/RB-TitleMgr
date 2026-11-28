@@ -2,6 +2,7 @@ import { ask } from "@tauri-apps/plugin-dialog";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { api, type CarouselView, type GroupRow } from "../api";
 import FormatChips from "../components/FormatChips";
+import HelpTip from "../components/HelpTip";
 
 /** Lazily loaded poster thumbnail (images are cached by the backend). */
 function Thumb({ file }: { file: string }) {
@@ -63,21 +64,11 @@ export default function Carousel({ groups, onDataChanged }: { groups: GroupRow[]
 
   if (!view) return <p className="hint">{msg || "loading..."}</p>;
 
-  // #3: a title can only be in stock on the kiosk if inventory.data maps a barcode to it
-  // (pending barcodes count only after Finish, and the discs still have to be scanned in)
-  const stockBlocker = (g: GroupRow): string | null => {
-    const c = view.barcodes[g.key];
-    if (!c || c.written > 0) return null;
-    return c.pending > 0
-      ? `no barcodes written yet (${c.pending} pending: Finish in Add discs, copy inventory.data to the kiosk and scan the discs in)`
-      : "no barcodes in inventory.data, so the kiosk can't have discs for it";
-  };
-  // the kiosk takes the first 11 that qualify; whether discs are in the machine is only known on the kiosk
+  // the kiosk takes the first 11 that qualify; stock is only known on the kiosk
   let slot = 0;
   const ranked = view.flagged.map((g) => {
-    const blockers = [...g.carouselBlockers, ...(stockBlocker(g) ? [stockBlocker(g)!] : [])];
-    const ok = blockers.length === 0;
-    return { g, ok, blockers, slot: ok ? ++slot : null };
+    const ok = g.carouselBlockers.length === 0;
+    return { g, ok, slot: ok ? ++slot : null };
   });
   const eligible = slot;
 
@@ -86,6 +77,9 @@ export default function Carousel({ groups, onDataChanged }: { groups: GroupRow[]
       <div className="pane">
         <div className="toolbar">
           <strong>Carousel</strong>
+          <HelpTip
+            text={`Order: Hit Movies first, then Top 20; within each, newest sort date, then box office. The kiosk shows only titles in stock in the machine: their barcodes must be written to inventory.data (Finish in Add discs) and the discs scanned in. If fewer than ${view.minItems} qualify, it hides the carousel. Changes here are saved to profile.data right away; Add and Move to front set the sort date to now.`}
+          />
           <span className="muted">
             {view.flagged.length} flagged, {eligible} can show. The kiosk shows the first {view.maxItems} that are in stock, in this order.
           </span>
@@ -104,11 +98,6 @@ export default function Carousel({ groups, onDataChanged }: { groups: GroupRow[]
           </div>
         </div>
         <div className="form-body">
-          <p className="muted note">
-            Order: Hit Movies first, then Top 20; within each, newest sort date, then box office. Only titles in stock in the kiosk count: they need barcodes written to inventory.data (Finish in Add
-            discs) and discs scanned into the machine. This app can check the first, not the second. If fewer than {view.minItems} qualify the kiosk hides the carousel. Carousel changes are saved to
-            profile.data right away; Add and Move to front set the sort date to now.
-          </p>
           {msg && <p className="muted note">{msg}</p>}
           {eligible < view.minItems && <p className="warn note">Only {eligible} flagged titles can show, fewer than {view.minItems}. The kiosk tops up from New Releases (below) or hides the carousel.</p>}
           <table className="carousel-table">
@@ -125,7 +114,7 @@ export default function Carousel({ groups, onDataChanged }: { groups: GroupRow[]
               </tr>
             </thead>
             <tbody>
-              {ranked.map(({ g, ok, blockers, slot }) => (
+              {ranked.map(({ g, ok, slot }) => (
                 <Fragment key={g.key}>
                 {slot === view.maxItems + 1 && (
                   <tr className="divider">
@@ -139,7 +128,7 @@ export default function Carousel({ groups, onDataChanged }: { groups: GroupRow[]
                   </td>
                   <td>
                     <strong>{g.name}</strong>
-                    {!ok && <div className="warn">not shown: {blockers.join("; ")}</div>}
+                    {!ok && <div className="warn">not shown: {g.carouselBlockers.join(", ")}</div>}
                     {g.carouselMismatch && <div className="warn">carousel genre set on another format only; the kiosk ignores it</div>}
                   </td>
                   <td>
@@ -172,10 +161,7 @@ export default function Carousel({ groups, onDataChanged }: { groups: GroupRow[]
                       <td>
                         <Thumb file={g.imageFile} />
                       </td>
-                      <td>
-                        {g.name}
-                        {stockBlocker(g) && <div className="warn">not shown: {stockBlocker(g)}</div>}
-                      </td>
+                      <td>{g.name}</td>
                       <td>
                         <FormatChips formats={g.formats} />
                       </td>

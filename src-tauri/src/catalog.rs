@@ -938,34 +938,6 @@ pub struct CarouselView {
     pub fill: Vec<GroupRow>,
     pub max_items: usize,
     pub min_items: usize,
-    /// Row key -> barcodes for the group's titles (#3). The kiosk only shows titles with discs
-    /// in the machine, and a disc needs a barcode in inventory.data mapped to the title. Empty
-    /// when inventory.data is not open (unknown).
-    pub barcodes: HashMap<String, BarcodeCount>,
-}
-
-#[derive(Debug, Clone, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BarcodeCount {
-    /// Records in inventory.data for any of the group's titles.
-    pub written: u64,
-    /// Barcodes queued in the open Add discs session, not written until Finish.
-    pub pending: u64,
-}
-
-impl CarouselView {
-    /// Fills `barcodes` from inventory.data record counts per title and the pending session edits.
-    pub fn count_barcodes(&mut self, written: &HashMap<u32, u64>, pending: &HashMap<u32, u64>) {
-        for r in self.flagged.iter().chain(&self.fill) {
-            let mut c = BarcodeCount::default();
-            for f in &r.formats {
-                let Ok(id) = u32::try_from(f.product_id) else { continue };
-                c.written += written.get(&id).copied().unwrap_or(0);
-                c.pending += pending.get(&id).copied().unwrap_or(0);
-            }
-            self.barcodes.insert(r.key.clone(), c);
-        }
-    }
 }
 
 /// The kiosk's carousel selection (KioskProductView.GetCarouselProducts), minus the stock check
@@ -989,7 +961,7 @@ pub fn carousel_view(db: &Database) -> CarouselView {
         }
     }
     let fill = movies.iter().filter(|r| !seen.contains(&r.key) && r.carousel_blockers.is_empty() && r.genre_ids.contains(&1000)).take(11).cloned().collect();
-    CarouselView { flagged, fill, max_items: 11, min_items: 9, barcodes: HashMap::new() }
+    CarouselView { flagged, fill, max_items: 11, min_items: 9 }
 }
 
 /// Legacy carousel feature for a title's whole group: add = genre 1020 + sort_date today on
@@ -1234,14 +1206,6 @@ mod tests {
         assert!(v.contains(r#"sort_name = "Test Movie (Blu-ray)""#) && v.contains(r#"genres = { [1000] = true , [1004] = true }"#) && v.contains("box_office_gross = 12.346"), "{v}");
         let game = TitleSpec { product_type_id: 18, title: "Game".into(), rating_id: 15, release_date: "2020-01-01".into(), ..Default::default() };
         let p = plan_new_title(&db, &game, None, &HashSet::new()).unwrap();
-        // #3: barcode counts per carousel row (written in inventory.data / pending in the session)
-        let mut v = carousel_view(&db);
-        let first = v.flagged.first().cloned().expect("sample has carousel titles");
-        let id = first.formats[0].product_id as u32;
-        v.count_barcodes(&[(id, 3)].into(), &[(id, 2)].into());
-        let c = &v.barcodes[&first.key];
-        assert!(c.written >= 3 && c.pending >= 2, "{c:?}");
-        assert_eq!(v.barcodes.len(), v.flagged.len() + v.fill.len());
         assert_eq!(p.result.long_name, "Game Nintendo Switch");
         assert_eq!(p.ops.len(), 1);
         // #15: a game type sent for a movie (or the other way round) is refused when family is given
