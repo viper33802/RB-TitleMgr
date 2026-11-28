@@ -1,0 +1,148 @@
+# Gitea Actions release build: the installers testers download.
+# Runs when a version tag (v*) is pushed, or manually (workflow_dispatch) to
+# check the build without releasing. Two jobs in parallel (runners: docs/ci.md):
+#   linux-windows  `ubuntu-latest` (Docker on TrueNAS): Linux .deb/.rpm/.AppImage,
+#                  and the Windows NSIS installer cross-built with cargo-xwin
+#                  (there is no Windows runner).
+#   macos          `macos-latest` (directly on the M3 Max Mac): .dmg and a
+#                  zipped .app, Apple Silicon only, unsigned.
+# On a tag, each job attaches its files to the Gitea release (created as a
+# pre-release by scripts/gitea-release-upload.sh if needed). File names use the
+# tag; the app's own version is still the one in src-tauri/tauri.conf.json.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux-windows:
+    runs-on: ubuntu-latest
+    env:
+      # linuxdeploy (AppImage) is itself an AppImage; containers have no FUSE.
+      APPIMAGE_EXTRACT_AND_RUN: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Install system packages
+        run: |
+          SUDO=$(command -v sudo || true)
+          $SUDO apt-get update
+          # Tauri Linux deps; clang/lld/llvm for cargo-xwin; nsis (makensis)
+          # for the Windows installer; rpm for the .rpm bundle.
+          $SUDO apt-get install -y --no-install-recommends \
+            build-essential pkg-config file curl jq rpm \
+            libwebkit2gtk-4.1-dev libxdo-dev libssl-dev \
+            libayatana-appindicator3-dev librsvg2-dev \
+            clang lld llvm nsis
+
+      - name: Install cargo-xwin
+        run: cargo install --locked cargo-xwin
+
+      - name: npm ci
+        run: npm ci
+
+      - name: Test
+        run: cargo test --workspace
+
+      - name: Build Linux bundles
+        run: npx tauri build --bundles deb,rpm,appimage
+
+      - name: Build Windows installer (cross)
+        run: npx tauri build --runner cargo-xwin --target x86_64-pc-windows-msvc --bundles nsis
+
+      - name: Collect installers
+        run: |
+          set -euo pipefail
+          V="${{ gitea.ref_name }}"
+          mkdir -p release-files
+          cp target/release/bundle/deb/*.deb             "release-files/RB-TitleMgr-$V-linux-amd64.deb"
+          cp target/release/bundle/rpm/*.rpm             "release-files/RB-TitleMgr-$V-linux-x86_64.rpm"
+          cp target/release/bundle/appimage/*.AppImage   "release-files/RB-TitleMgr-$V-linux-x86_64.AppImage"
+          cp target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe \
+                                                         "release-files/RB-TitleMgr-$V-windows-x64-setup.exe"
+          ls -l release-files
+
+      # Manual runs: keep the installers as a run artifact (v3 works on every
+      # Gitea version).
+      - if: ${{ !startsWith(gitea.ref, 'refs/tags/') }}
+        uses: actions/upload-artifact@v3
+        with:
+          name: rb-titlemgr-${{ gitea.ref_name }}-linux-windows
+          path: release-files/
+
+      - name: Publish to Gitea release
+        if: ${{ startsWith(gitea.ref, 'refs/tags/') }}
+        env:
+          TOKEN: ${{ secrets.GITEA_TOKEN }}
+          API: ${{ gitea.server_url }}/api/v1/repos/${{ gitea.repository }}
+          TAG: ${{ gitea.ref_name }}
+        run: scripts/gitea-release-upload.sh release-files/*
+
+  # Runs directly on the Mac. The runner's LaunchAgent PATH has no Node.js
+  # (installed through nvm), so JavaScript actions (checkout, upload-artifact)
+  # can't run: every step is plain shell, and Node is put on PATH by hand.
+  macos:
+    runs-on: macos-latest
+    steps:
+      - name: Check out
+        env:
+          TOKEN: ${{ secrets.GITEA_TOKEN }}
+        run: |
+          set -euo pipefail
+          # The host workspace survives between runs: start from empty.
+          cd "${GITHUB_WORKSPACE:?}"
+          case "$PWD" in "$HOME"|/|"") echo "refusing to clean $PWD" >&2; exit 1 ;; esac
+          find . -mindepth 1 -delete
+          git init -q .
+          git -c http.extraHeader="Authorization: token $TOKEN" \
+            fetch -q --depth 1 "${{ gitea.server_url }}/${{ gitea.repository }}.git" "${{ gitea.ref }}"
+          git checkout -q FETCH_HEAD
+          git log --oneline -1
+
+      - name: Put Node.js on PATH
+        run: |
+          set -euo pipefail
+          node_bin=$(ls -d "$HOME"/.nvm/versions/node/v2*/bin 2>/dev/null | sort -V | tail -1)
+          [ -n "$node_bin" ] || { echo "::error::no nvm Node.js under ~/.nvm" >&2; exit 1; }
+          echo "$node_bin" >> "$GITHUB_PATH"
+          "$node_bin/node" --version
+
+      - name: npm ci
+        run: npm ci
+
+      - name: Test
+        run: cargo test --workspace
+
+      - name: Build
+        run: npx tauri build --bundles app,dmg
+
+      - name: Collect installers
+        run: |
+          set -euo pipefail
+          V="${{ gitea.ref_name }}"
+          mkdir -p release-files
+          cp target/release/bundle/dmg/*.dmg "release-files/RB-TitleMgr-$V-macos-arm64.dmg"
+          ditto -c -k --keepParent target/release/bundle/macos/*.app "release-files/RB-TitleMgr-$V-macos-arm64.app.zip"
+          ls -l release-files
+
+      # Manual runs: no artifact (upload-artifact needs Node.js in the runner
+      # itself); the build is the check. Tag pushes attach the files.
+      - name: Publish to Gitea release
+        if: ${{ startsWith(gitea.ref, 'refs/tags/') }}
+        env:
+          TOKEN: ${{ secrets.GITEA_TOKEN }}
+          API: ${{ gitea.server_url }}/api/v1/repos/${{ gitea.repository }}
+          TAG: ${{ gitea.ref_name }}
+        run: scripts/gitea-release-upload.sh release-files/*

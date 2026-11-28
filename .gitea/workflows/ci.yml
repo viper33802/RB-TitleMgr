@@ -1,0 +1,54 @@
+# Gitea Actions CI: every push and pull request to main is type-checked,
+# built and tested on the Linux runner (`ubuntu-latest`, Docker on TrueNAS;
+# see docs/ci.md).
+#
+# Sample-data tests (VISTADB_SAMPLE, PLC_SAMPLE, VISTADB_DUMP) need real Redbox
+# files, which are never in the repo or CI, so they skip here.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Install system packages
+        run: |
+          SUDO=$(command -v sudo || true)
+          $SUDO apt-get update
+          # Tauri 2 Linux build dependencies (WebKitGTK 4.1 and friends).
+          $SUDO apt-get install -y --no-install-recommends \
+            build-essential pkg-config file \
+            libwebkit2gtk-4.1-dev libxdo-dev libssl-dev \
+            libayatana-appindicator3-dev librsvg2-dev
+
+      - name: npm ci
+        run: npm ci
+
+      - name: TypeScript
+        run: npx tsc --noEmit -p .
+
+      - name: Frontend build
+        run: npm run build
+
+      - name: cargo test
+        run: cargo test --workspace
+
+      # Existing lints are reported, not enforced (they would fail the build
+      # with -D warnings). Tighten once they are cleaned up.
+      - name: cargo clippy (report only)
+        run: cargo clippy --workspace --all-targets

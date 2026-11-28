@@ -123,7 +123,7 @@ npm run tauri dev       # run in development
 npm run tauri build     # installers in target/release/bundle/
 ```
 
-A build only makes installers for the OS it runs on. Build on each OS (or in CI) to get Windows, macOS and Linux packages.
+A local build only makes installers for the OS it runs on. Tester builds come from Gitea Actions: every push to `main` is tested, and a `v*` tag publishes Windows, macOS and Linux installers to a Gitea release. See [docs/ci.md](docs/ci.md).
 
 ### Tests
 ```
