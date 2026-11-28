@@ -1,4 +1,4 @@
-//! Replays oracle experiments (inserts and updates) through the Rust writer and compares with the files the original
+//! Replays oracle experiments (inserts, updates and deletes) through the Rust writer and compares with the files the original
 //! engine produced. VISTADB_SAMPLE=<profile.data>, VISTADB_EXPDIR=<dir with eN_*.json + eN_*.data>.
 //! Node pages are compared on header + used entry area (the gap holds stale bytes the engine
 //! never clears); every other page must be identical; file lengths must match.
@@ -55,9 +55,24 @@ fn inserts_match_original_engine() {
         // on a small fresh database (oracle `exp2` -> small_base.vdb3): root splits, small-file extents
         "e13_root_split",
         "e14_small_ext",
+        // deletes (#17): first entry of the leftmost leaf (separators up to the root), two rows,
+        // middle, last of a leaf, a whole leaf (unlinked), delete then insert (freed extents reused),
+        // first entry of a later leaf
+        "e5_rollup_delete",
+        "e15_catalog_delete_first",
+        "e16_catalog_delete_two",
+        "e17_catalog_delete_middle",
+        "e18_catalog_delete_last",
+        "e19_catalog_delete_leaf",
+        "e20_delete_then_insert",
+        "e21_catalog_delete_leaf_first",
     ] {
         let ops: Vec<J> = serde_json::from_str(&std::fs::read_to_string(format!("{dir}/{exp}.json")).unwrap()).unwrap();
         let base = if exp.starts_with("e13") || exp.starts_with("e14") { format!("{dir}/small_base.vdb3") } else { sample.clone() };
+        if !std::path::Path::new(&base).exists() {
+            eprintln!("{exp}: {base} missing (oracle `exp2` does not run on every OS); skipped");
+            continue;
+        }
         std::fs::copy(&base, &tmp).unwrap();
         let changes = {
             let db = Database::open(&tmp).unwrap();
@@ -67,8 +82,12 @@ fn inserts_match_original_engine() {
                 let key = op["key"].as_str().unwrap();
                 let keycol = db.table(table).unwrap().columns[0].name.clone();
                 let insert = op["op"] == "insert";
+                if op["op"] == "delete" {
+                    tx.delete(table, key).unwrap_or_else(|e| panic!("{exp}: delete {key}: {e}"));
+                    continue;
+                }
                 let mut vals: Vec<(String, Value)> = if insert { vec![(keycol, Value::Text(key.into()))] } else { Vec::new() };
-                for (k, v) in op["values"].as_object().unwrap() {
+                for (k, v) in op["values"].as_object().into_iter().flatten() {
                     let v = match v {
                         J::String(s) => Value::Text(s.clone()),
                         J::Number(n) => Value::Int(n.as_i64().unwrap()),
@@ -99,4 +118,18 @@ fn inserts_match_original_engine() {
     }
     let _ = std::fs::remove_file(&tmp);
     assert!(!failed);
+}
+
+/// After a delete empties (abandons) a node, inserts/updates in the same transaction are refused:
+/// whether the engine reuses that page is unverified.
+#[test]
+fn insert_after_emptied_node_is_refused() {
+    let (Ok(sample), Ok(dir)) = (std::env::var("VISTADB_SAMPLE"), std::env::var("VISTADB_EXPDIR")) else { return };
+    let ops: Vec<J> = serde_json::from_str(&std::fs::read_to_string(format!("{dir}/e19_catalog_delete_leaf.json")).unwrap()).unwrap();
+    let db = Database::open(&sample).unwrap();
+    let mut tx = db.begin_write();
+    for op in &ops {
+        tx.delete(op["table"].as_str().unwrap(), op["key"].as_str().unwrap()).unwrap();
+    }
+    assert!(tx.insert("ProductCatalog", &[("Key", Value::Text("999998".into())), ("Value", Value::Text("x".into()))]).is_err());
 }

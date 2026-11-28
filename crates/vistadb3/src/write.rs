@@ -13,6 +13,11 @@
 //!   child first). Siblings, parents (new separator after the split node) and the old right
 //!   neighbour's left link are updated; affected nodes are re-checked in the engine's order.
 //! * Rowset header: row count and last row id are patched in place.
+//! * Delete (oracle d1-d9): the row's entry leaves the data leaf and every index leaf (the next
+//!   entry is re-encoded, its delta base changed); a new first entry refreshes the separators
+//!   above, as for inserts. The row's out-of-line values go to the free list. A node whose last
+//!   entry goes is unlinked (siblings re-linked, separator removed from the parent, recursively)
+//!   and its page is left as it was. Row count - 1; last row id unchanged.
 
 use std::{
     cmp::Ordering,
@@ -116,11 +121,14 @@ pub struct WriteTx<'a> {
     pages: BTreeMap<u64, Vec<u8>>,
     end: u64,
     free: FreeList,
+    /// A delete emptied (and abandoned) a node. Whether the engine reuses such pages for later
+    /// allocations in the same session is unverified, so inserts/updates are refused after it.
+    node_abandoned: bool,
 }
 
 impl Database {
     pub fn begin_write(&self) -> WriteTx<'_> {
-        WriteTx { db: self, pages: BTreeMap::new(), end: self.map.len() as u64, free: FreeList::default() }
+        WriteTx { db: self, pages: BTreeMap::new(), end: self.map.len() as u64, free: FreeList::default(), node_abandoned: false }
     }
 }
 
@@ -415,6 +423,7 @@ impl<'a> WriteTx<'a> {
     /// Insert a row. `values` are (column name, value); missing columns are NULL. Returns the
     /// new row id. Fails on a duplicate key.
     pub fn insert(&mut self, table: &str, values: &[(&str, Value)]) -> Result<u32> {
+        self.check_no_abandoned()?;
         let t: &Table = self.db.table(table).ok_or(Error::Corrupt("no such table"))?;
         let t = t.clone();
         // row id + header bookkeeping
@@ -484,6 +493,7 @@ impl<'a> WriteTx<'a> {
     /// Update columns of the row with primary key `key`. Key columns cannot change. Out-of-line
     /// values are re-stored the way the engine does it (old extents freed, then reallocated).
     pub fn update(&mut self, table: &str, key: &str, values: &[(&str, Value)]) -> Result<()> {
+        self.check_no_abandoned()?;
         let t = self.db.table(table).ok_or(Error::Corrupt("no such table"))?.clone();
         let row_id = self.find_key(&t, key)?.ok_or_else(|| Error::NotFound(key.to_string()))?;
         let tree = Tree { leaf_specs: t.columns.iter().map(col_spec).collect(), inner_specs: Vec::new(), policy: SplitPolicy::Data, keyed: false };
@@ -522,6 +532,99 @@ impl<'a> WriteTx<'a> {
             e.cols[ci] = s;
         }
         self.flush(&tree, leaf, &path)
+    }
+
+    fn check_no_abandoned(&self) -> Result<()> {
+        if self.node_abandoned {
+            return Err(Error::Corrupt("insert/update after a delete emptied a B-tree node: do the deletes last, or in their own transaction"));
+        }
+        Ok(())
+    }
+
+    /// Delete the row with primary key `key` (engine order: out-of-line values freed, then the
+    /// index entries, then the data-tree entry; row count - 1).
+    pub fn delete(&mut self, table: &str, key: &str) -> Result<()> {
+        let t = self.db.table(table).ok_or(Error::Corrupt("no such table"))?.clone();
+        let row_id = self.find_key(&t, key)?.ok_or_else(|| Error::NotFound(key.to_string()))?;
+        let data_tree = Tree { leaf_specs: t.columns.iter().map(col_spec).collect(), inner_specs: Vec::new(), policy: SplitPolicy::Data, keyed: false };
+        // the row (for its key columns and extents)
+        let (path, leaf) = self.descend(&data_tree, t.root, |e| e.row_id <= row_id)?;
+        let pos = leaf.entries.iter().position(|e| e.row_id == row_id).ok_or(Error::Corrupt("row not in data tree"))?;
+        let row = leaf.entries[pos].clone();
+        drop((path, leaf));
+        for c in &row.cols {
+            if let Stored::Ext(e) = c {
+                self.free_ext(e);
+            }
+        }
+        for ix in &t.indexes {
+            let (ci, kc) = t
+                .columns
+                .iter()
+                .enumerate()
+                .find(|(_, c)| c.name.eq_ignore_ascii_case(ix.key_expression.trim()))
+                .ok_or(Error::Corrupt("index key column"))?;
+            let spec = vec![col_spec(kc)];
+            let tree = Tree { leaf_specs: spec.clone(), inner_specs: spec, policy: SplitPolicy::Index, keyed: true };
+            let probe = EntryData { row_id, child: None, version: 0, bitmap: vec![0], cols: vec![row.cols[ci].clone()] };
+            let (path, leaf) = self.descend(&tree, ix.root, |e| self.cmp_entries(&tree, e, &probe) != Ordering::Greater)?;
+            let pos = leaf.entries.iter().position(|e| e.row_id == row_id).ok_or(Error::Corrupt("row not in index"))?;
+            self.remove_entry(&tree, leaf, pos, &path)?;
+        }
+        let (path, leaf) = self.descend(&data_tree, t.root, |e| e.row_id <= row_id)?;
+        let pos = leaf.entries.iter().position(|e| e.row_id == row_id).ok_or(Error::Corrupt("row not in data tree"))?;
+        self.remove_entry(&data_tree, leaf, pos, &path)?;
+        let (mut hp, count_at, _) = self.rowset_counters(t.header_offset)?;
+        let count = u32_at(&hp, count_at)?;
+        hp[count_at..count_at + 4].copy_from_slice(&(count - 1).to_le_bytes());
+        self.pages.insert(t.header_offset, hp);
+        Ok(())
+    }
+
+    /// Walk to the leaf: at each interior node take the last entry for which `go_right` holds.
+    fn descend(&self, tree: &Tree, root: u64, go_right: impl Fn(&EntryData) -> bool) -> Result<(Vec<(u64, usize)>, NodeBuf)> {
+        let mut path = Vec::new();
+        let mut off = root;
+        loop {
+            let n = self.load(tree, off)?;
+            if n.is_leaf() {
+                return Ok((path, n));
+            }
+            let idx = n.entries.iter().rposition(&go_right).unwrap_or(0);
+            path.push((off, idx));
+            off = n.entries[idx].child.ok_or(Error::Corrupt("interior entry without child"))?;
+        }
+    }
+
+    /// Remove entry `pos` from a node; an emptied non-root node is unlinked from its siblings and
+    /// its parent (recursively) and its page left untouched.
+    fn remove_entry(&mut self, tree: &Tree, mut node: NodeBuf, pos: usize, path: &[(u64, usize)]) -> Result<()> {
+        if node.entries.len() > 1 || node.is_root() {
+            node.entries.remove(pos);
+            if pos == 0 && !node.entries.is_empty() && !path.is_empty() {
+                self.update_separators(tree, path, &node)?;
+            }
+            let page = self.encode(tree, &node).ok_or(Error::Corrupt("node rewrite overflow"))?;
+            self.pages.insert(node.off, page);
+            return Ok(());
+        }
+        self.node_abandoned = true;
+        for (nb, is_left) in [(node.header.left, true), (node.header.right, false)] {
+            if nb == NONE {
+                continue;
+            }
+            let mut n = self.load(tree, nb)?;
+            if is_left {
+                n.header.right = node.header.right;
+            } else {
+                n.header.left = node.header.left;
+            }
+            let page = self.encode(tree, &n).ok_or(Error::Corrupt("neighbour rewrite overflow"))?;
+            self.pages.insert(nb, page);
+        }
+        let (&(parent_off, idx), parent_path) = path.split_last().ok_or(Error::Corrupt("non-root node without parent"))?;
+        let parent = self.load(tree, parent_off)?;
+        self.remove_entry(tree, parent, idx, parent_path)
     }
 
     /// Byte offsets of the row-count and last-row-id ints in a rowset header page.
