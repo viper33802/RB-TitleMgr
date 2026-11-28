@@ -224,6 +224,13 @@ pub fn create_title(
     Ok(plan.result)
 }
 
+/// Existing titles with the same name and year as the one about to be created (#7).
+#[tauri::command(async)]
+pub fn title_duplicates(state: State<Shared>, product_type_id: i64, title: String, release_date: String) -> Res<Vec<catalog::Duplicate>> {
+    let st = state.read().map_err(err)?;
+    catalog::find_duplicates(st.db.as_ref().ok_or("profile.data is not open")?, product_type_id, &title, &release_date)
+}
+
 #[tauri::command(async)]
 pub fn add_format(
     app: AppHandle,
@@ -341,12 +348,12 @@ fn sheet_barcodes(app: &AppHandle) -> HashSet<String> {
     load_sheet(app).into_iter().map(|l| l.barcode).collect()
 }
 
-fn pending(app: &AppHandle, sessions: &Sessions) -> Res<HashMap<String, InvEdit>> {
+pub(crate) fn pending(app: &AppHandle, sessions: &Sessions) -> Res<HashMap<String, InvEdit>> {
     Ok(peek_session(app, sessions)?.map(|s| s.edits.into_iter().map(|e| (e.barcode.clone(), e)).collect()).unwrap_or_default())
 }
 
 /// Next barcode >= start that is free in inventory.data, not pending and not on the sheet.
-fn next_free(inv: &Archive, start: &str, taken: &HashSet<String>) -> Res<String> {
+pub(crate) fn next_free(inv: &Archive, start: &str, taken: &HashSet<String>) -> Res<String> {
     let mut b = inv.next_free_barcode(start.trim()).map_err(err)?;
     while taken.contains(&b) {
         let width = b.len();
@@ -422,8 +429,15 @@ pub fn barcode_check(app: AppHandle, state: State<Shared>, sessions: State<Sessi
             BarcodeCheck { state: "same".into(), message: format!("this title's barcode ({}, {} rentals)", r.code.name(), r.total_rental_count) }
         }
         Some((_, r)) => {
-            let t = st.title_names.get(&r.title_id).cloned().unwrap_or_default();
-            BarcodeCheck { state: "other".into(), message: format!("belongs to {} {t} ({}); adding it reassigns the barcode", r.title_id, r.code.name()) }
+            let owner = match st.db.as_ref().and_then(|db| catalog::title_label(db, r.title_id.into())) {
+                Some(label) => format!("{} {label}", r.title_id),
+                // #7/#14: barcodes can outlive their title (removed by the legacy app or by hand)
+                None => format!("title {}, which has no catalog entry (left over from a removed title)", r.title_id),
+            };
+            BarcodeCheck {
+                state: "other".into(),
+                message: format!("belongs to {owner} ({}, {} rentals); adding it reassigns the barcode", r.code.name(), r.total_rental_count),
+            }
         }
     })
 }

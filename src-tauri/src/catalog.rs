@@ -993,6 +993,62 @@ pub fn plan_carousel(db: &Database, product_id: i64, add: bool, today: &str) -> 
     Ok(Plan { ops, result: PlanResult { product_id, group_id, long_name: String::new(), summary: format!("{target} {what} the carousel") } })
 }
 
+// ------------------------------------------------------------------ duplicates, labels
+
+/// Year (first 4 digits) of a stored kiosk date, or "".
+fn year_of(r: &Rec) -> String {
+    let d = decoded(r, "release_date");
+    if d.len() >= 4 && d[..4].bytes().all(|b| b.is_ascii_digit()) { d[..4].to_string() } else { String::new() }
+}
+
+/// "The Enforcer (1976)" for messages; `None` if profile.data has no catalog entry for `id`.
+pub fn title_label(db: &Database, id: i64) -> Option<String> {
+    let r = record(db, "ProductCatalog", &id.to_string()).ok()??;
+    let name = decoded(&r, "long_name");
+    let y = year_of(&r);
+    Some(if y.is_empty() { name } else { format!("{name} ({y})") })
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Duplicate {
+    pub product_id: i64,
+    pub label: String,
+}
+
+/// Existing titles that look like the one about to be created (#7): same family, same year and
+/// the same name. Movies compare the name without its format suffix, so the same movie in another
+/// group is reported too (it should get a format added instead); games compare the full name,
+/// which includes the platform.
+pub fn find_duplicates(db: &Database, product_type_id: i64, title: &str, release_date: &str) -> Res<Vec<Duplicate>> {
+    let title = title.trim();
+    if title.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (type_name, family) = type_family(db, product_type_id)?;
+    let year: String = release_date.chars().filter(|c| c.is_ascii_digit()).take(4).collect();
+    let want = if family == GAMES { format!("{title} {type_name}") } else { title.to_string() };
+    let mut families: HashMap<i64, i64> = HashMap::new();
+    let mut out: Vec<Duplicate> = records(db, "ProductCatalog")
+        .into_iter()
+        .filter_map(|(k, r)| {
+            let id: i64 = k.trim().parse().ok()?;
+            let t = int(&r, "product_type_id")?;
+            let f = *families.entry(t).or_insert_with(|| type_family(db, t).map(|x| x.1).unwrap_or(0));
+            if f != family {
+                return None;
+            }
+            let name = decoded(&r, "long_name");
+            let cmp = if family == GAMES { name.as_str() } else { base_title(&name) };
+            let y = year_of(&r);
+            (cmp.eq_ignore_ascii_case(&want) && (year.len() < 4 || y.is_empty() || y == year))
+                .then(|| Duplicate { product_id: id, label: if y.is_empty() { name.clone() } else { format!("{name} ({y})") } })
+        })
+        .collect();
+    out.sort_by_key(|d| d.product_id);
+    Ok(out)
+}
+
 // ------------------------------------------------------------------ posters
 
 /// Poster file -> 262x370 JPEG named by its SHA-1 (uppercase hex + ".jpg", the legacy naming).
@@ -1157,5 +1213,13 @@ mod tests {
         assert!(plan_new_title(&db, &wrong, None, &HashSet::new()).unwrap_err().contains("not a movie format"));
         let wrong = TitleSpec { family: Some(GAMES), ..spec.clone() };
         assert!(plan_new_title(&db, &wrong, None, &HashSet::new()).unwrap_err().contains("not a game platform"));
+        // #7: duplicates by name + year; Doctor Strange (1000) is in the sample
+        let label = title_label(&db, 1000).unwrap();
+        let (name, year) = label.rsplit_once(" (").unwrap();
+        let year = year.trim_end_matches(')');
+        let d = find_duplicates(&db, DVD, base_title(name), &format!("{year}-01-01")).unwrap();
+        assert!(d.iter().any(|d| d.product_id == 1000), "{label}: {d:?}");
+        assert!(find_duplicates(&db, DVD, base_title(name), "1901-01-01").unwrap().is_empty());
+        assert!(title_label(&db, 999_999_999).is_none());
     }
 }

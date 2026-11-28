@@ -1,4 +1,4 @@
-import { open } from "@tauri-apps/plugin-dialog";
+import { ask, open } from "@tauri-apps/plugin-dialog";
 import { useEffect, useMemo, useState } from "react";
 import { api, type Lookups, type PlanResult, type Prefill, type SearchHit, type TitleSpec } from "../api";
 
@@ -178,6 +178,13 @@ export default function NewTitleForm({
     setBusy(true);
     setMsg("");
     try {
+      // #7: same name and year already in profile.data (a movie in another format should get a format added instead)
+      const dups = await api.titleDuplicates(typeId, spec.title, releaseDate);
+      if (dups.length) {
+        const what = dups.slice(0, 5).map((d) => `${d.productId} ${d.label}`).join("\n");
+        const hint = family === 1 ? "\n\nTo add a format to an existing movie, open that title in Add discs and click its format button (e.g. "Blu-ray +") instead." : "";
+        if (!(await ask(`Already in profile.data:\n${what}${hint}\n\nCreate another title anyway?`, { title: "Possible duplicate", kind: "warning", okLabel: "Create anyway", cancelLabel: "Cancel" }))) return;
+      }
       onCreated(await api.createTitle(spec, poster));
     } catch (e) {
       setMsg(String(e));

@@ -4,8 +4,11 @@ use labels::Label;
 use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 
+use std::collections::HashSet;
+
 use crate::{
     data::Shared,
+    session::{self, Sessions},
     settings::{self, LabelSettings},
 };
 
@@ -104,17 +107,12 @@ pub fn title_code(title: String) -> String {
     labels::title_code(&title)
 }
 
-/// Next barcode >= start not present in inventory.data, skipping barcodes already on the sheet.
+/// Next barcode >= start not present in inventory.data, skipping barcodes already on the sheet
+/// and barcodes pending in the open Add discs session (#7; Add discs' own "next free" already did).
 #[tauri::command(async)]
-pub fn next_free_barcode(app: AppHandle, state: State<Shared>, start: String) -> CmdResult<String> {
+pub fn next_free_barcode(app: AppHandle, state: State<Shared>, sessions: State<Sessions>, start: String) -> CmdResult<String> {
     let st = state.read().map_err(|e| e.to_string())?;
     let inv = st.inventory().ok_or("inventory.data is not open")?;
-    let on_sheet: Vec<String> = load_sheet(&app).into_iter().map(|l| l.barcode).collect();
-    let mut b = inv.next_free_barcode(start.trim()).map_err(|e| e.to_string())?;
-    while on_sheet.contains(&b) {
-        let width = b.len();
-        let next = b.parse::<u64>().map_err(|e| e.to_string())? + 1;
-        b = inv.next_free_barcode(&format!("{next:0width$}")).map_err(|e| e.to_string())?;
-    }
-    Ok(b)
+    let taken: HashSet<String> = session::pending(&app, &sessions)?.into_keys().chain(load_sheet(&app).into_iter().map(|l| l.barcode)).collect();
+    session::next_free(inv, &start, &taken)
 }

@@ -270,6 +270,8 @@ export const api = {
   posterPreview: (path: string) => invoke<string>("poster_preview", { path }),
   barcodeOptions: (productId: number) => invoke<BarcodeOptions>("barcode_options", { productId }),
   barcodeCheck: (barcode: string, productId: number) => invoke<BarcodeCheck>("barcode_check", { barcode, productId }),
+  titleDuplicates: (productTypeId: number, title: string, releaseDate: string) =>
+    invoke<{ productId: number; label: string }[]>("title_duplicates", { productTypeId, title, releaseDate }),
   tmdbSearch: (query: string) => invoke<SearchHit[]>("tmdb_search", { query }),
   tmdbMovie: (id: number) => invoke<Prefill>("tmdb_movie", { id }),
   igdbSearch: (query: string) => invoke<SearchHit[]>("igdb_search", { query }),
