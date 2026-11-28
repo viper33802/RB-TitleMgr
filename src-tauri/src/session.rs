@@ -250,7 +250,7 @@ pub fn remove_preview(app: AppHandle, state: State<Shared>, sessions: State<Sess
     Ok(remove_check(&app, &state, &sessions, product_id, whole_group)?.1)
 }
 
-/// Remove a format, or the whole title group, from profile.data (backup first, journaled).
+/// Remove a format, or the whole title group, from profile.data (session backup, journaled).
 #[tauri::command(async)]
 pub fn remove_title(app: AppHandle, backups: State<Backups>, state: State<Shared>, sessions: State<Sessions>, product_id: i64, whole_group: bool) -> Res<PlanResult> {
     let (plan, p) = remove_check(&app, &state, &sessions, product_id, whole_group)?;

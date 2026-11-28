@@ -106,8 +106,8 @@ export default function Maintenance({ tables, onDataChanged }: { tables: string[
           summary="Sets Thinned, Rebalancing and Redeployment to Known."
           tip={help(
             "Thinned, Rebalancing and Redeployment are Redbox's old thin orders; the kiosk's thin job could pull discs that still carry them. Sets them to Known across the file. Damaged, WrongTitle, Fraud, PR1 and PR2 are kept (they are cleared only when a barcode is reused).",
-            "Once, on the inventory.data that came from Redbox, before putting discs back in the kiosk. Running it again is harmless (nothing left to change).",
-            `inventory.data, in place. ${BACKUP}`,
+            "Once, on the inventory.data that came from Redbox, before putting discs back in the kiosk. Running it again is harmless (nothing left to change). Not available while Add discs has barcodes waiting to be written: finish or discard them first.",
+            `inventory.data (new file, checked, then swapped in). ${BACKUP}`,
           )}
           run={(d) => api.maintInventory("clearThinning", scope, d)}
           onApplied={onDataChanged}
@@ -117,8 +117,8 @@ export default function Maintenance({ tables, onDataChanged }: { tables: string[
           summary="Sets rental counts to 0 within the scope below."
           tip={help(
             "Sets rental counts to 0 for the barcodes in the scope (title, barcode prefix, status; empty = all). Counts only decide which copy of a title the kiosk vends first, and they are the only wear indicator for original Redbox discs.",
-            "Rarely: e.g. after replacing a worn disc but keeping its barcode. Narrow the scope to that title or barcode; resetting everything loses the wear history.",
-            `inventory.data, in place. ${BACKUP}`,
+            "Rarely: e.g. after replacing a worn disc but keeping its barcode. Narrow the scope to that title or barcode; resetting everything loses the wear history. Not available while Add discs has barcodes waiting to be written: finish or discard them first.",
+            `inventory.data (new file, checked, then swapped in). ${BACKUP}`,
           )}
           run={(d) => api.maintInventory("resetRentals", scope, d)}
           onApplied={onDataChanged}

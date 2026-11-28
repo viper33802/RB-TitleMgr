@@ -256,7 +256,7 @@ export default function AddDiscs({
     const s = session;
     const n = s ? s.edits.length : 0;
     const text = n
-      ? `Write ${s!.newBarcodes} new and ${s!.reusedBarcodes} reused barcodes to inventory.data?\n\nThe file is rewritten in one pass, checked, and swapped in. A backup is taken first.`
+      ? `Write ${s!.newBarcodes} new and ${s!.reusedBarcodes} reused barcodes to inventory.data?\n\nThe file is rewritten in one pass, checked, and swapped in. With Backups on, both files are backed up afterwards (and before, if this is the first change since the app started).`
       : "No barcode changes are pending. Close the session?";
     if (!(await ask(text, { title: "Finish", okLabel: "Finish", cancelLabel: "Cancel" }))) return;
     setBusy("Finishing...");

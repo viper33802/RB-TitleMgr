@@ -74,7 +74,7 @@ export default function BackupsPanel({ onRestored }: { onRestored: (s: Status) =
     <div className="backups">
       <label className="check">
         <input type="checkbox" checked={b.enabled} onChange={(e) => save({ ...b, enabled: e.target.checked })} />
-        Back up the data files automatically before changing them
+        Back up both data files automatically (before the first change of each session, and after Finish)
       </label>
       {b.enabled ? (
         <div className="field retention">

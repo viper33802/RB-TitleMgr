@@ -57,4 +57,4 @@ Format colors (RGB): 1 DVD (255,255,255) - 2 Blu-ray (110,175,225) - 3 4K UHD (2
 Title code = first 6 + last 6 alphanumeric characters of the title, uppercased (`extract_title_code`).
 
 ## Sheet accumulation behaviour (legacy)
-The script keeps a running sheet as `Barcodes_pos<N>.pdf` in the export folder: next position = highest N + 1 (unless a start position > 1 is given), overlays the new label onto the previous file, deletes the previous file, and refuses positions > 20. The app replaces this with an in-app sheet model (current position, preview, print/export), keeping the export-folder file naming as an option.
+The script keeps a running sheet as `Barcodes_pos<N>.pdf` in the export folder: next position = highest N + 1 (unless a start position > 1 is given), overlays the new label onto the previous file, deletes the previous file, and refuses positions > 20. The app replaces this with an in-app sheet model (current position, preview, print/export). Exports are named `Barcodes_<YYYYMMDD-HHMMSS>.pdf`; the legacy `Barcodes_pos<N>.pdf` naming is not kept.

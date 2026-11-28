@@ -42,10 +42,10 @@ The app runs on a separate device against copies of the kiosk files (see `docs/w
 - **Raw DB browsers are kept** for long-term troubleshooting, now under **Tools**: the generic table browser (every profile.data table, record fields flattened, raw record text) and the full inventory.data grid.
 - **Tools > DB maintenance** (implemented):
   - inventory.data (decided; the kiosk never writes this file, so its statuses and counts are a frozen Redbox snapshot):
-    - **Clear stale thinning statuses**: Thinned (3), Rebalancing (7) and Redeployment (8) -> Known across the whole file. These are Redbox thin orders that would get reused barcodes pulled. In-place updates, no rewrite.
+    - **Clear stale thinning statuses**: Thinned (3), Rebalancing (7) and Redeployment (8) -> Known across the whole file. These are Redbox thin orders that would get reused barcodes pulled. Written like every inventory.data change: new file, checked, swapped in.
     - **Damaged, WrongTitle, Fraud (and PR1/PR2, believed to be promotion statuses; unused by the kiosk code and absent from the sample) are never cleared globally**: they protect against vending a bad original disc. They are cleared only when a barcode is reused (see `docs/workflow.md`).
-    - **Reset rental counts**: available, optionally scoped (title / barcode range / status), not a default. Counts are the only wear indicator for original Redbox discs.
+    - **Reset rental counts**: available, optionally scoped (title / barcode prefix / status), not a default. Counts are the only wear indicator for original Redbox discs.
   - profile.data: clear the carousel (genres 1020 / 1093, restore sort_date = release_date).
   - profile.data: clear title `do_not_rent_date`, and other unwanted record values (generic "remove/blank field X across table Y" with preview of affected rows).
-  - Every maintenance action: dry-run count first, backup snapshot first, then journaled writes.
+  - Every maintenance action: dry-run count first, then the write (journaled for profile.data; new file + swap for inventory.data). Backups: one snapshot before the first change of each app session (and after Finish), not before every action. inventory.data actions refuse while Add discs has pending barcodes.
 - Candidate Tools additions: flag duplicate barcodes in inventory.data (Redbox's sample has 23), file header/info view, integrity checks (archive sort order, VistaDB re-open check).

@@ -223,7 +223,7 @@ function GroupPanel({
                 <button className={preview?.whole ? "on" : ""} onClick={() => loadPreview(true)}>
                   the whole title ({group.formats.length} formats)
                 </button>
-                <HelpTip text="Removes the catalog entries from profile.data (backup first). inventory.data is not changed: barcodes for removed titles stay but no longer rent, and their ids are never given to a new title." />
+                <HelpTip text="Removes the catalog entries from profile.data. Both files are backed up before the first change of each app session (if Backups are on in Settings). inventory.data is not changed: barcodes for removed titles stay but no longer rent, and their ids are never given to a new title." />
               </p>
             )}
             {preview && (
