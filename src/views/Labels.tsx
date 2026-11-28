@@ -91,6 +91,21 @@ export default function Labels({
   const targetLabel = sheet.find((l) => l.position === target);
   const format = ls?.formats.find((f) => f.id === (targetLabel?.formatId ?? formatId));
 
+  // A label already on the sheet previews its own title code and DataMatrix, not the form's (#4)
+  const [placed, setPlaced] = useState<{ key: string; code: string; modules: boolean[][] | null } | null>(null);
+  const placedKey = targetLabel ? `${targetLabel.barcode}|${targetLabel.title}` : "";
+  useEffect(() => {
+    if (!targetLabel) return;
+    let live = true;
+    Promise.all([api.titleCode(targetLabel.title), api.labelModules(targetLabel.barcode)])
+      .then(([code, modules]) => live && setPlaced({ key: placedKey, code, modules }))
+      .catch(console.error);
+    return () => {
+      live = false;
+    };
+  }, [placedKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const placedPreview = targetLabel && placed?.key === placedKey ? placed : null;
+
   const nextFree = async () => {
     try {
       setBarcode(await api.nextFreeBarcode(ls?.barcodeStart || "200000000"));
@@ -242,8 +257,8 @@ export default function Labels({
             position={target ?? 1}
             format={format}
             barcode={targetLabel?.barcode ?? (barcodeOk ? barcode : "200000000")}
-            titleCode={targetLabel ? "" : code || "TITLECODE"}
-            modules={modules}
+            titleCode={targetLabel ? (placedPreview?.code ?? "") : code || "TITLECODE"}
+            modules={targetLabel ? (placedPreview?.modules ?? null) : modules}
           />
         </div>
       </div>
