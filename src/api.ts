@@ -223,6 +223,15 @@ export type GroupRow = {
 };
 export type CarouselView = { flagged: GroupRow[]; fill: GroupRow[]; maxItems: number; minItems: number };
 
+/** A pending barcode that no longer matches inventory.data (#12). */
+export interface Conflict {
+  barcode: string;
+  position: number;
+  title: string;
+  expected: string;
+  found: string;
+}
+
 export const api = {
   getSettings: () => invoke<Settings>("get_settings"),
   saveSettings: (settings: Settings) => invoke<Status>("save_settings", { settings }),
@@ -271,6 +280,8 @@ export const api = {
   discRemove: (position: number) => invoke<DiscResult>("disc_remove", { position }),
   sessionFinish: () => invoke<FinishReport>("session_finish"),
   sessionDiscard: () => invoke<SessionView>("session_discard"),
+  sessionConflicts: () => invoke<Conflict[]>("session_conflicts"),
+  sessionAcceptConflict: (barcode: string) => invoke<SessionView>("session_accept_conflict", { barcode }),
   backupsStatus: () => invoke<BackupStatus>("backups_status"),
   backupsSaveSettings: (backups: BackupSettings) => invoke<BackupStatus>("backups_save_settings", { backups }),
   backupNow: () => invoke<Snapshot>("backup_now"),

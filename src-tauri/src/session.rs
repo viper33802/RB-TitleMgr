@@ -667,6 +667,114 @@ pub(crate) fn replace_inventory(
     Ok(n)
 }
 
+/// A pending edit that no longer matches inventory.data as it is now (#12).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Conflict {
+    pub barcode: String,
+    pub position: u32,
+    /// The title the label is for.
+    pub title: String,
+    /// What the session recorded when the label was added.
+    pub expected: String,
+    /// What inventory.data has now.
+    pub found: String,
+}
+
+fn describe(r: Option<&Inventory>, names: &HashMap<u32, String>) -> String {
+    match r {
+        None => "not in inventory.data".into(),
+        Some(r) => {
+            let name = names.get(&r.title_id).map(|n| format!(" {n}")).unwrap_or_default();
+            format!("title {}{name} ({}, {} rentals)", r.title_id, r.code.name(), r.total_rental_count)
+        }
+    }
+}
+
+/// Pending edits whose barcode changed in inventory.data since they were queued: a "new" barcode
+/// that now exists, or a "reuse" whose record no longer matches `previous`. A record that already
+/// holds exactly what the edit would write is not a conflict. `inv` must be sorted.
+pub(crate) fn pending_conflicts(inv: &Archive, edits: &[InvEdit], names: &HashMap<u32, String>) -> Vec<Conflict> {
+    edits
+        .iter()
+        .filter_map(|e| {
+            let now = inv.find(&e.barcode).map(|(_, r)| r);
+            if now.as_ref().is_some_and(|r| r.title_id == e.title_id && r.code == StatusCode::Known && r.total_rental_count == 0) {
+                return None;
+            }
+            let (ok, expected) = match (&e.previous, &now) {
+                (None, None) => (true, String::new()),
+                (None, Some(_)) => (false, "a new barcode (not in inventory.data)".to_string()),
+                (Some(p), Some(r)) => (
+                    r.title_id == p.title_id && r.code.name() == p.status && r.total_rental_count == p.rentals,
+                    format!("title {} ({}, {} rentals)", p.title_id, p.status, p.rentals),
+                ),
+                (Some(p), None) => (false, format!("title {} ({}, {} rentals)", p.title_id, p.status, p.rentals)),
+            };
+            (!ok).then(|| Conflict { barcode: e.barcode.clone(), position: e.position, title: e.title.clone(), expected, found: describe(now.as_ref(), names) })
+        })
+        .collect()
+}
+
+/// Refuses when inventory.data is out of order (lookups are unreliable), else returns the conflicts.
+fn check_pending(state: &Shared, sess: &Session) -> Res<Vec<Conflict>> {
+    let st = state.read().map_err(err)?;
+    let inv = st.inventory().ok_or("inventory.data is not open")?;
+    let (n, sample) = inv.count_out_of_order();
+    if n > 0 {
+        return Err(format!(
+            "inventory.data is out of order ({n} record(s) out of place, e.g. barcode {}), so pending barcodes cannot be checked. \
+             Run Tools > Maintenance > Sort inventory.data first; pending changes are kept.",
+            sample.first().map(String::as_str).unwrap_or("?")
+        ));
+    }
+    Ok(pending_conflicts(inv, &sess.edits, &st.title_names))
+}
+
+/// Pending edits that no longer match inventory.data (empty = Finish can write).
+#[tauri::command(async)]
+pub fn session_conflicts(app: AppHandle, state: State<Shared>, sessions: State<Sessions>) -> Res<Vec<Conflict>> {
+    match peek_session(&app, &sessions)? {
+        Some(s) => check_pending(&state, &s),
+        None => Ok(Vec::new()),
+    }
+}
+
+/// Accept inventory.data as it is now for one conflicting barcode: the edit is re-based on the
+/// current record (it becomes a reuse of that record, or a new barcode if it is gone), so Finish
+/// writes the label's title over whatever is there. Logged.
+#[tauri::command(async)]
+pub fn session_accept_conflict(app: AppHandle, state: State<Shared>, sessions: State<Sessions>, barcode: String) -> Res<SessionView> {
+    let b = barcode.trim().to_string();
+    let (current, found) = {
+        let st = state.read().map_err(err)?;
+        let inv = st.inventory().ok_or("inventory.data is not open")?;
+        if inv.count_out_of_order().0 > 0 {
+            return Err("inventory.data is out of order; sort it first (Tools > Maintenance)".into());
+        }
+        let current = inv.find(&b).map(|(_, r)| r);
+        let found = describe(current.as_ref(), &st.title_names);
+        (current, found)
+    };
+    with_session(&app, &sessions, |s| {
+        let e = s.edits.iter_mut().find(|e| e.barcode == b).ok_or_else(|| format!("{b} is not pending in this session"))?;
+        match &current {
+            Some(r) => {
+                e.kind = "reuse".into();
+                e.previous = Some(Previous { title_id: r.title_id, status: r.code.name().into(), rentals: r.total_rental_count });
+            }
+            None => {
+                e.kind = "new".into();
+                e.previous = None;
+            }
+        }
+        let text = format!("label #{}: {b} accepted as it is in inventory.data now ({found}); Finish writes it to {}", e.position, e.title);
+        s.log.push(LogEntry { time: now(), text });
+        Ok(())
+    })?;
+    Ok(view(&app, peek_session(&app, &sessions)?, false))
+}
+
 pub(crate) fn pending_barcodes(app: &AppHandle, sessions: &Sessions) -> Res<usize> {
     Ok(peek_session(app, sessions)?.map(|s| s.edits.len()).unwrap_or(0))
 }
@@ -691,6 +799,14 @@ pub fn session_finish(
         check_writable(&path, "inventory.data")?;
         if sess.inventory_fp.is_some() && sess.inventory_fp != fingerprint(&path) {
             return Err("inventory.data was changed outside the app since this session started; nothing was written. Discard the pending changes or restore a backup.".into());
+        }
+        // Every pending barcode must still be what it was when its label was added (#12)
+        let conflicts = check_pending(&state, &sess)?;
+        if !conflicts.is_empty() {
+            return Err(format!(
+                "{} pending barcode(s) no longer match inventory.data; nothing was written. Remove those labels or accept the file as it is now, then Finish again.",
+                conflicts.len()
+            ));
         }
         ensure_session_backup(&app, &backups, &state)?;
         let upserts: Vec<Inventory> = sess
@@ -753,4 +869,60 @@ pub fn session_discard(app: AppHandle, sessions: State<Sessions>) -> Res<Session
     }
     *sessions.0.lock().map_err(err)? = None;
     Ok(view(&app, None, false))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    fn inv(b: &str, t: u32, code: StatusCode, rentals: u32) -> Inventory {
+        Inventory { barcode: b.into(), title_id: t, code, total_rental_count: rentals }
+    }
+
+    fn edit(b: &str, t: u32, previous: Option<Previous>) -> InvEdit {
+        let kind = if previous.is_some() { "reuse" } else { "new" };
+        InvEdit { barcode: b.into(), title_id: t, title: format!("T{t}"), kind: kind.into(), previous, position: 1 }
+    }
+
+    fn prev(t: u32, status: &str, rentals: u32) -> Option<Previous> {
+        Some(Previous { title_id: t, status: status.into(), rentals })
+    }
+
+    /// #12: pending edits are checked against the file as it is now
+    #[test]
+    fn pending_conflicts_detects_changed_barcodes() {
+        let dir = std::env::temp_dir().join(format!("rbtm-conflicts-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("inv.data");
+        let _ = std::fs::remove_file(&p);
+        plc_archive::create(&p, "TEST", "20261127000000").unwrap();
+        let mut f = std::fs::OpenOptions::new().append(true).open(&p).unwrap();
+        for r in [
+            inv("200000010", 300047, StatusCode::Known, 4), // exists although queued as new
+            inv("200000020", 300050, StatusCode::Known, 0), // queued as new, already exactly the target
+            inv("200000030", 300060, StatusCode::Damaged, 2), // reuse, unchanged
+            inv("200000040", 300070, StatusCode::Known, 9), // reuse, changed since queued
+        ] {
+            f.write_all(&r.encode().unwrap()).unwrap();
+        }
+        drop(f);
+        let a = Archive::open(&p).unwrap();
+        let names: HashMap<u32, String> = [(300047, "The Enforcer".to_string())].into();
+        let edits = [
+            edit("200000005", 300043, None),                         // new, still absent: ok
+            edit("200000010", 300043, None),                         // new, now exists: conflict
+            edit("200000020", 300050, None),                         // already correct: ok
+            edit("200000030", 300043, prev(300060, "Damaged", 2)),   // reuse unchanged: ok
+            edit("200000040", 300043, prev(300070, "Known", 1)),     // reuse changed: conflict
+            edit("200000050", 300043, prev(300080, "Known", 0)),     // reuse, record gone: conflict
+        ];
+        let c = pending_conflicts(&a, &edits, &names);
+        assert_eq!(c.iter().map(|c| c.barcode.as_str()).collect::<Vec<_>>(), ["200000010", "200000040", "200000050"]);
+        assert_eq!(c[0].expected, "a new barcode (not in inventory.data)");
+        assert_eq!(c[0].found, "title 300047 The Enforcer (Known, 4 rentals)");
+        assert_eq!(c[1].found, "title 300070 (Known, 9 rentals)");
+        assert_eq!(c[2].found, "not in inventory.data");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

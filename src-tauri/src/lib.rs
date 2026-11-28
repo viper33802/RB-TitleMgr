@@ -76,6 +76,8 @@ pub fn run() {
             session::disc_remove,
             session::session_finish,
             session::session_discard,
+            session::session_conflicts,
+            session::session_accept_conflict,
             maintenance::maint_inventory,
             maintenance::maint_profile,
             maintenance::maint_check,

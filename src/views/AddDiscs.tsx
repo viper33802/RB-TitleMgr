@@ -4,6 +4,7 @@ import {
   api,
   type BarcodeCheck,
   type BarcodeOptions,
+  type Conflict,
   type FinishReport,
   type GroupRow,
   type Label,
@@ -64,6 +65,7 @@ export default function AddDiscs({
   // Finish errors get their own banner in the Session panel: the shared msg line is in the other
   // pane and is cleared by the next search, so a failed Finish looked like it did nothing (#2).
   const [finishErr, setFinishErr] = useState("");
+  const [conflicts, setConflicts] = useState<Conflict[]>([]);
   const searchRef = useRef<HTMLInputElement>(null);
   const barcodeRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
@@ -259,6 +261,7 @@ export default function AddDiscs({
     if (!(await ask(text, { title: "Finish", okLabel: "Finish", cancelLabel: "Cancel" }))) return;
     setBusy("Finishing...");
     setFinishErr("");
+    setConflicts([]);
     setReport(null);
     try {
       const r = await api.sessionFinish();
@@ -267,8 +270,29 @@ export default function AddDiscs({
       onDataChanged();
     } catch (e) {
       setFinishErr(String(e));
+      api.sessionConflicts().then(setConflicts).catch(() => setConflicts([]));
     } finally {
       setBusy("");
+    }
+  };
+
+  const resolveConflict = async (c: Conflict, how: "remove" | "accept") => {
+    if (how === "accept" && !(await ask(`Reassign ${c.barcode} to ${c.title}?\n\ninventory.data now has ${c.found}. Finish will overwrite that record.`, { title: "Reassign barcode", kind: "warning", okLabel: "Reassign", cancelLabel: "Cancel" })))
+      return;
+    try {
+      if (how === "remove") {
+        const r = await api.discRemove(c.position);
+        setSheet(r.sheet);
+        updateSession(r.session);
+        onSheetChanged();
+      } else {
+        updateSession(await api.sessionAcceptConflict(c.barcode));
+      }
+      const left = await api.sessionConflicts();
+      setConflicts(left);
+      if (!left.length) setFinishErr("");
+    } catch (e) {
+      setFinishErr(String(e));
     }
   };
 
@@ -504,6 +528,19 @@ export default function AddDiscs({
             <div className="banner error-banner">
               <strong>Finish did not write anything.</strong> {finishErr}
               <div className="muted">The pending changes are kept; Finish again once this is fixed.</div>
+              {conflicts.length > 0 && (
+                <ul className="conflicts">
+                  {conflicts.map((c) => (
+                    <li key={c.barcode}>
+                      <strong>#{c.position} {c.barcode}</strong> for {c.title}: expected {c.expected}, inventory.data now has {c.found}.{" "}
+                      <button onClick={() => resolveConflict(c, "remove")}>Remove label</button>{" "}
+                      <button onClick={() => resolveConflict(c, "accept")} title="Finish writes this label's title over what inventory.data has now">
+                        Reassign anyway
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           )}
           {session?.active && session.fromEarlierRun && session.edits.length > 0 && (
