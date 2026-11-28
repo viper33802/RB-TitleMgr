@@ -72,8 +72,8 @@ Make or reprint single labels and manage the sheet: export to PDF, clear, and pi
 ![Labels](docs/screenshots/labels.png)
 
 ### Tools
-- **Maintenance.** Each action has a **Count** step, which only says what *would* change. **Apply** asks first and takes a backup before writing.
-  - inventory.data: clear stale thinning statuses; reset rental counts (scoped by title, barcode range or status).
+- **Maintenance.** Each action has a **Count** step, which only says what *would* change. **Apply** asks first, then writes (see Data safety for backups). Hover the ⓘ next to an action for what it does and when to use it.
+  - inventory.data: sort into barcode order; clear stale thinning statuses; reset rental counts (scoped by title, barcode range or status).
   - profile.data: clear the carousel, clear do-not-rent dates, remove a field.
   - Integrity check (read-only).
 - **Tables / Inventory.** Raw browsers for every profile.data table and for the full inventory.data, for troubleshooting.
@@ -83,7 +83,7 @@ Make or reprint single labels and manage the sheet: export to PDF, clear, and pi
 ### Settings
 - **Appearance:** light, dark, or match the system; text size 100-150% (also Ctrl/Cmd with + − 0). The header button switches light / dark.
 - **Data files:** the copies of `profile.data` and `inventory.data`, and the label export folder.
-- **Backups:** automatic, deduplicated snapshots before every change (keep 50 and/or 2 GB), with restore and *Open folder*. See [docs/backups.md](docs/backups.md).
+- **Backups:** automatic, deduplicated snapshots before the first change of each session and at Finish (keep 50 and/or 2 GB), with restore and *Open folder*. See [docs/backups.md](docs/backups.md).
 - **Metadata services:** TMDB bearer token, and IGDB (Twitch) client ID and secret.
 
 ![Settings](docs/screenshots/settings.png)
