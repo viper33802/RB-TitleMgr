@@ -1,0 +1,5 @@
+# Self-hosted Gitea Cargo registry for the reusable crates under crates/.
+# The publish token is NOT stored here: run `cargo login --registry gitea`
+# yourself (it goes to ~/.cargo/credentials.toml). See docs/crates-registry.md.
+[registries.gitea]
+index = "sparse+https://git.lunatick.dedyn.io/api/packages/Viper33802/cargo/"

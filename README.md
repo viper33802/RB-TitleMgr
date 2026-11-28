@@ -149,6 +149,8 @@ The TMDB / IGDB base URLs can be pointed at a local mock:
 | `tools/` | dev-only tools (VistaDB oracle, label parity); see `tools/README.md` |
 | `docs/` | design notes, data formats, kiosk research, roadmap |
 
+The `crates/` libraries are published to the self-hosted Gitea Cargo registry (`MIT OR Apache-2.0`) for reuse in other Redbox projects; see [docs/crates-registry.md](docs/crates-registry.md).
+
 `input/` (the legacy app and the original DLLs, for reference) is kept locally and is never committed.
 
 ## Docs

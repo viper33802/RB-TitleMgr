@@ -4,6 +4,8 @@ description = "SLS12 barcode label sheet PDF generation (replaces SLS12_TitleBar
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+authors.workspace = true
+repository.workspace = true
 publish.workspace = true
 
 [dependencies]

@@ -5,8 +5,13 @@ members = ["src-tauri", "crates/vistadb3", "crates/plc-archive", "crates/rbrecor
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-license = "UNLICENSED"
-publish = false
+license = "MIT OR Apache-2.0"
+authors = ["viper33802"]
+repository = "https://git.lunatick.dedyn.io/Viper33802/RB-TitleMgr"
+# Library crates under crates/ publish only to the self-hosted Gitea Cargo
+# registry (see .cargo/config.toml and docs/crates-registry.md). The app
+# (src-tauri) sets publish = false itself.
+publish = ["gitea"]
 
 [profile.release]
 codegen-units = 1
