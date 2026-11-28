@@ -218,7 +218,7 @@ pub fn maint_profile(
     };
     let count = plan.ops.len() as u64;
     let sample: Vec<String> = plan.ops.iter().take(8).map(|o| match o {
-        Op::Insert { key, .. } | Op::Update { key, .. } => key.clone(),
+        Op::Insert { key, .. } | Op::Update { key, .. } | Op::Delete { key, .. } => key.clone(),
     }).collect();
     let noun = if table_noun_titles(&action, &table) { "titles" } else { "records" };
     if dry_run || count == 0 {

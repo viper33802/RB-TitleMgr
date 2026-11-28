@@ -339,6 +339,7 @@ pub fn validate_catalog(key: &str, text_value: &str) -> Res<()> {
 pub enum Op {
     Insert { table: &'static str, key: String, values: Vec<(&'static str, Value)> },
     Update { table: &'static str, key: String, values: Vec<(&'static str, Value)> },
+    Delete { table: &'static str, key: String },
 }
 
 impl Op {
@@ -346,6 +347,7 @@ impl Op {
         match self {
             Op::Insert { table, key, .. } => format!("insert {table} {key}"),
             Op::Update { table, key, .. } => format!("update {table} {key}"),
+            Op::Delete { table, key } => format!("delete {table} {key}"),
         }
     }
 }
@@ -611,6 +613,95 @@ fn check_catalog_ops(ops: &[Op]) -> Res<()> {
         validate_catalog(key, v)?;
     }
     Ok(())
+}
+
+// ------------------------------------------------------------------ removing (#17)
+
+/// What `plan_remove` will take out of profile.data.
+#[derive(Debug, Clone, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Removal {
+    /// (product id, long name) of every catalog entry removed
+    pub titles: Vec<(i64, String)>,
+    /// rollup group deleted (because it is removed or would be left empty)
+    pub group_deleted: Option<(i64, String)>,
+    /// rollup group kept, with the removed formats taken off its list
+    pub group_updated: Option<(i64, String)>,
+    /// Cache posters no remaining title uses
+    pub posters: Vec<String>,
+}
+
+/// Remove one catalog entry (`whole_group` false) or the whole rollup group of `product_id`
+/// (every format + the group row). Also removes TitleRollupXREF rows and posters nothing else
+/// uses. A group left empty is deleted. inventory.data is not touched: barcodes for removed ids
+/// stay (they no longer rent) and new titles never reuse those ids (#14). Updates come before
+/// deletes (the writer refuses updates after a delete emptied a B-tree node).
+pub fn plan_remove(db: &Database, product_id: i64, whole_group: bool) -> Res<(Plan, Removal)> {
+    if product_id == 1139 {
+        return Err("1139 Replacement Case is built into the kiosk and cannot be removed".into());
+    }
+    record(db, "ProductCatalog", &product_id.to_string())?.ok_or_else(|| format!("title {product_id} is not in profile.data"))?;
+    let rollup = rollup_group(db, product_id);
+    let targets: Vec<i64> = match (&rollup, whole_group) {
+        (Some((_, g)), true) => group_members(g),
+        _ => vec![product_id],
+    };
+    // multi-disc and other non-rollup groups are left alone: refuse rather than half-remove
+    for (k, g) in records(db, "ProductGroup") {
+        if int(&g, "product_group_type_id") != Some(1) && group_members(&g).iter().any(|m| targets.contains(m)) {
+            return Err(format!("the title is in group {k} (type {}), which is not a format group; removing it is not supported", int(&g, "product_group_type_id").unwrap_or(0)));
+        }
+    }
+    let mut rm = Removal::default();
+    let mut updates = Vec::new();
+    let mut deletes = Vec::new();
+    let mut images = BTreeSet::new();
+    for id in &targets {
+        let Some(r) = record(db, "ProductCatalog", &id.to_string())? else { continue };
+        rm.titles.push((*id, decoded(&r, "long_name")));
+        let img = decoded(&r, "image_file");
+        if !img.is_empty() {
+            images.insert(img);
+        }
+        deletes.push(Op::Delete { table: "ProductCatalog", key: id.to_string() });
+        if record(db, "TitleRollupXREF", &id.to_string()).ok().flatten().is_some() {
+            deletes.push(Op::Delete { table: "TitleRollupXREF", key: id.to_string() });
+        }
+    }
+    if let Some((gid, mut g)) = rollup {
+        let name = rbrecord::decode_str(&text_raw(&g, "product_group_name"));
+        let left: Vec<i64> = group_members(&g).into_iter().filter(|m| !targets.contains(m)).collect();
+        if left.is_empty() {
+            deletes.push(Op::Delete { table: "ProductGroup", key: gid.to_string() });
+            rm.group_deleted = Some((gid, name));
+        } else {
+            g.set("product_id_list", RV::Table(Rec::from_list(left.into_iter().map(RV::int))));
+            updates.push(kv("ProductGroup", gid.to_string(), &g, false));
+            rm.group_updated = Some((gid, name));
+        }
+    }
+    // posters still used by a title that stays are kept
+    if !images.is_empty() {
+        for (k, r) in records(db, "ProductCatalog") {
+            if k.trim().parse::<i64>().is_ok_and(|id| targets.contains(&id)) {
+                continue;
+            }
+            images.remove(&decoded(&r, "image_file"));
+        }
+        for img in images {
+            if db.table("Cache").and_then(|t| db.find_by_key(t, &img).ok().flatten()).is_some() {
+                deletes.push(Op::Delete { table: "Cache", key: img.clone() });
+                rm.posters.push(img);
+            }
+        }
+    }
+    let names = rm.titles.iter().map(|(id, n)| format!("{id} {n}")).collect::<Vec<_>>().join(", ");
+    let summary = match &rm.group_deleted {
+        Some((gid, _)) => format!("removed {names} and group {gid}"),
+        None => format!("removed {names}"),
+    };
+    updates.extend(deletes);
+    Ok((Plan { ops: updates, result: PlanResult { product_id, group_id: rm.group_deleted.as_ref().or(rm.group_updated.as_ref()).map(|g| g.0), long_name: String::new(), summary } }, rm))
 }
 
 // ------------------------------------------------------------------ editing
@@ -1245,6 +1336,49 @@ mod tests {
         let game = TitleSpec { product_type_id: 18, title: "Game".into(), rating_id: 15, release_date: "2020-01-01".into(), ..Default::default() };
         let p = plan_new_title(&db, &game, None, &HashSet::new()).unwrap();
         assert_eq!(p.result.long_name, "Game Nintendo Switch");
+        // #17: remove one format / the whole group, applied to a copy and read back
+        let (gid, members) = records(&db, "ProductGroup")
+            .into_iter()
+            .filter(|(_, g)| int(g, "product_group_type_id") == Some(1))
+            .map(|(k, g)| (k.parse::<i64>().unwrap(), group_members(&g)))
+            .find(|(_, m)| m.len() >= 2 && m.iter().all(|id| record(&db, "ProductCatalog", &id.to_string()).unwrap().is_some()))
+            .unwrap();
+        let first = members[0];
+        let (one, rm1) = plan_remove(&db, first, false).unwrap();
+        assert_eq!(rm1.titles.len(), 1);
+        assert_eq!(rm1.group_updated.as_ref().map(|g| g.0), Some(gid));
+        assert!(matches!(one.ops[0], Op::Update { table: "ProductGroup", .. }), "updates first");
+        let (all, rm2) = plan_remove(&db, first, true).unwrap();
+        assert_eq!(rm2.titles.len(), members.len());
+        assert_eq!(rm2.group_deleted.as_ref().map(|g| g.0), Some(gid));
+        assert!(plan_remove(&db, 1139, false).is_err());
+        let tmp = std::env::temp_dir().join(format!("rbtm-remove-{}.data", std::process::id()));
+        for plan in [&one, &all] {
+            std::fs::copy(&path, &tmp).unwrap();
+            let changes = {
+                let db2 = Database::open(&tmp).unwrap();
+                let mut tx = db2.begin_write();
+                for op in &plan.ops {
+                    match op {
+                        Op::Update { table, key, values } => tx.update(table, key, values).unwrap(),
+                        Op::Delete { table, key } => tx.delete(table, key).unwrap(),
+                        Op::Insert { .. } => unreachable!(),
+                    }
+                }
+                tx.finish()
+            };
+            vistadb3::apply(&tmp, &changes).unwrap();
+            let db2 = Database::open(&tmp).unwrap();
+            assert!(record(&db2, "ProductCatalog", &first.to_string()).unwrap().is_none());
+            let left = rollup_group(&db2, members[1]);
+            if std::ptr::eq(plan, &one) {
+                assert_eq!(group_members(&left.unwrap().1), members[1..].to_vec());
+            } else {
+                assert!(left.is_none() && record(&db2, "ProductGroup", &gid.to_string()).unwrap().is_none());
+            }
+            assert!(db2.verify_reencode().unwrap().1.is_empty());
+        }
+        let _ = std::fs::remove_file(&tmp);
         // #8: GAME_PLATFORMS ids and names match Redbox's ProductType table
         for p in &GAME_PLATFORMS {
             assert_eq!(type_family(&db, p.type_id).unwrap(), (p.name.to_string(), GAMES), "{}", p.name);

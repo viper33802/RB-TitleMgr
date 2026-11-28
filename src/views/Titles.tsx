@@ -3,8 +3,9 @@ import type { ColDef, ICellRendererParams, RowClickedEvent } from "ag-grid-commu
 import { AgGridReact } from "ag-grid-react";
 import { useGridTheme } from "../appearance";
 import { useEffect, useMemo, useState } from "react";
-import { api, type GroupRow, type InvRow, type TitleDetail, type TitleRow } from "../api";
+import { api, type GroupRow, type InvRow, type RemovePreview, type TitleDetail, type TitleRow } from "../api";
 import FormatChips from "../components/FormatChips";
+import HelpTip from "../components/HelpTip";
 import TitleEditForm from "../components/TitleEditForm";
 import Carousel from "./Carousel";
 
@@ -128,10 +129,16 @@ function GroupPanel({
   const [showRaw, setShowRaw] = useState(false);
   const [editing, setEditing] = useState(false);
   const [msg, setMsg] = useState("");
+  // #17: remove this format or the whole title
+  const [removing, setRemoving] = useState(false);
+  const [preview, setPreview] = useState<{ whole: boolean; p: RemovePreview } | null>(null);
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     setFormatId(group.productId);
     setEditing(false);
+    setRemoving(false);
+    setPreview(null);
     setMsg("");
   }, [group.key]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
@@ -162,14 +169,86 @@ function GroupPanel({
     }
   };
 
+  const loadPreview = async (whole: boolean) => {
+    setMsg("");
+    try {
+      setPreview({ whole, p: await api.removePreview(formatId, whole) });
+    } catch (e) {
+      setMsg(String(e));
+      setPreview(null);
+    }
+  };
+  const remove = async () => {
+    if (!preview) return;
+    setBusy(true);
+    try {
+      const r = await api.removeTitle(formatId, preview.whole);
+      setRemoving(false);
+      setPreview(null);
+      setMsg(`Done: ${r.summary}.`);
+      onDataChanged();
+    } catch (e) {
+      setMsg(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <aside className="pane detail">
       <div className="toolbar">
         <strong>{group.name}</strong>
         <button onClick={() => setEditing(!editing)}>{editing ? "Close edit" : "Edit"}</button>
+        <button
+          onClick={() => {
+            const open = !removing;
+            setRemoving(open);
+            setPreview(null);
+            if (open && group.formats.length === 1) loadPreview(false);
+          }}
+        >
+          {removing ? "Cancel remove" : "Remove..."}
+        </button>
         <button onClick={onClose}>✕</button>
       </div>
       <div className="detail-body">
+        {removing && (
+          <div className="banner error-banner">
+            {group.formats.length > 1 && (
+              <p>
+                Remove{" "}
+                <button className={preview && !preview.whole ? "on" : ""} onClick={() => loadPreview(false)}>
+                  only {fmt.typeName} {fmt.productId}
+                </button>{" "}
+                <button className={preview?.whole ? "on" : ""} onClick={() => loadPreview(true)}>
+                  the whole title ({group.formats.length} formats)
+                </button>
+                <HelpTip text="Removes the catalog entries from profile.data (backup first). inventory.data is not changed: barcodes for removed titles stay but no longer rent, and their ids are never given to a new title." />
+              </p>
+            )}
+            {preview && (
+              <>
+                <p>
+                  Removes {preview.p.titles.map(([id, n]) => `${id} ${n}`).join(", ")}
+                  {preview.p.groupDeleted && ` and title group ${preview.p.groupDeleted[0]}`}
+                  {preview.p.posters.length > 0 && `, plus ${preview.p.posters.length} poster(s) no other title uses`}.
+                </p>
+                {preview.p.barcodes > 0 && (
+                  <p className="warn">
+                    {preview.p.barcodes.toLocaleString()} barcode(s) in inventory.data point to {preview.p.titles.length > 1 ? "these titles" : "this title"}; those discs will no longer rent.
+                  </p>
+                )}
+                {preview.p.pending > 0 ? (
+                  <p className="error">{preview.p.pending} barcode(s) queued in Add discs are for this title. Remove those labels or Finish first.</p>
+                ) : (
+                  <button className="primary" onClick={remove} disabled={busy}>
+                    {busy ? "Removing..." : "Remove"}
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+        )}
         {editing ? (
           <TitleEditForm
             productId={formatId}

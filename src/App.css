@@ -186,6 +186,7 @@ button.big { font-size: 16px; padding: 9px 22px; }
 .poster.small.empty { width: 110px; height: 80px; }
 .format-tabs { display: flex; gap: 4px; flex-wrap: wrap; margin: 6px 0; }
 .format-tabs button.on { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.banner button.on { border-color: var(--accent); color: var(--accent); font-weight: 600; }
 .carousel-view { display: flex; flex: 1; min-height: 0; }
 .carousel-view > .pane { flex: 1; overflow: hidden; }
 .carousel-view .form-body { flex: 1; overflow: auto; }

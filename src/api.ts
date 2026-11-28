@@ -115,6 +115,15 @@ export type TitleSpec = {
   numberOfPlayersText: string;
   family?: number;
 };
+/** What removing a format / title group takes out of profile.data (#17). */
+export type RemovePreview = {
+  titles: [number, string][];
+  groupDeleted: [number, string] | null;
+  groupUpdated: [number, string] | null;
+  posters: string[];
+  barcodes: number;
+  pending: number;
+};
 export type BarcodeOption = { barcode: string; status: string; rentals: number; suitable: boolean; note: string };
 export type BarcodeOptions = { options: BarcodeOption[]; nextFree: string | null };
 export type BarcodeCheck = { state: "new" | "same" | "other" | "invalid"; message: string };
@@ -272,6 +281,8 @@ export const api = {
   posterPreview: (path: string) => invoke<string>("poster_preview", { path }),
   barcodeOptions: (productId: number) => invoke<BarcodeOptions>("barcode_options", { productId }),
   barcodeCheck: (barcode: string, productId: number) => invoke<BarcodeCheck>("barcode_check", { barcode, productId }),
+  removePreview: (productId: number, wholeGroup: boolean) => invoke<RemovePreview>("remove_preview", { productId, wholeGroup }),
+  removeTitle: (productId: number, wholeGroup: boolean) => invoke<PlanResult>("remove_title", { productId, wholeGroup }),
   titleDuplicates: (productTypeId: number, title: string, releaseDate: string) =>
     invoke<{ productId: number; label: string }[]>("title_duplicates", { productTypeId, title, releaseDate }),
   tmdbSearch: (query: string) => invoke<SearchHit[]>("tmdb_search", { query }),

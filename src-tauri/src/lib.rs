@@ -52,6 +52,8 @@ pub fn run() {
             labels_cmd::title_code,
             labels_cmd::next_free_barcode,
             session::title_duplicates,
+            session::remove_preview,
+            session::remove_title,
             backups_cmd::backups_status,
             backups_cmd::backups_save_settings,
             backups_cmd::backup_now,

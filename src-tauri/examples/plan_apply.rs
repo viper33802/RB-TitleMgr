@@ -14,6 +14,7 @@ fn apply(path: &str, plan: &catalog::Plan) {
                     tx.insert(table, values).unwrap();
                 }
                 Op::Update { table, key, values } => tx.update(table, key, values).unwrap(),
+                Op::Delete { table, key } => tx.delete(table, key).unwrap(),
             }
         }
         tx.finish()

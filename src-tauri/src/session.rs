@@ -224,6 +224,43 @@ pub fn create_title(
     Ok(plan.result)
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemovePreview {
+    #[serde(flatten)]
+    removal: catalog::Removal,
+    /// inventory.data records for the removed ids (they stay, and stop renting)
+    barcodes: u64,
+    /// barcodes queued in Add discs for the removed ids (removal is refused while there are any)
+    pending: usize,
+}
+
+fn remove_check(app: &AppHandle, state: &Shared, sessions: &Sessions, product_id: i64, whole_group: bool) -> Res<(catalog::Plan, RemovePreview)> {
+    let st = state.read().map_err(err)?;
+    let (plan, removal) = catalog::plan_remove(st.db.as_ref().ok_or("profile.data is not open")?, product_id, whole_group)?;
+    let ids: HashSet<u32> = removal.titles.iter().filter_map(|(id, _)| u32::try_from(*id).ok()).collect();
+    let barcodes = st.inventory().map(|a| a.find_by_titles(&ids, 0).1).unwrap_or(0);
+    let pending = pending(app, sessions)?.values().filter(|e| ids.contains(&e.title_id)).count();
+    Ok((plan, RemovePreview { removal, barcodes, pending }))
+}
+
+/// What removing a format (or the whole title group) would take out of profile.data (#17).
+#[tauri::command(async)]
+pub fn remove_preview(app: AppHandle, state: State<Shared>, sessions: State<Sessions>, product_id: i64, whole_group: bool) -> Res<RemovePreview> {
+    Ok(remove_check(&app, &state, &sessions, product_id, whole_group)?.1)
+}
+
+/// Remove a format, or the whole title group, from profile.data (backup first, journaled).
+#[tauri::command(async)]
+pub fn remove_title(app: AppHandle, backups: State<Backups>, state: State<Shared>, sessions: State<Sessions>, product_id: i64, whole_group: bool) -> Res<PlanResult> {
+    let (plan, p) = remove_check(&app, &state, &sessions, product_id, whole_group)?;
+    if p.pending > 0 {
+        return Err(format!("{} barcode(s) queued in Add discs are for this title; remove those labels (or Finish) first", p.pending));
+    }
+    apply_plan(&app, &backups, &state, &sessions, &plan)?;
+    Ok(plan.result)
+}
+
 /// Existing titles with the same name and year as the one about to be created (#7).
 #[tauri::command(async)]
 pub fn title_duplicates(state: State<Shared>, product_type_id: i64, title: String, release_date: String) -> Res<Vec<catalog::Duplicate>> {

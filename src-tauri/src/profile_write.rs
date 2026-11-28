@@ -54,6 +54,7 @@ pub(crate) fn apply_plan(app: &AppHandle, backups: &Backups, state: &Shared, ses
                     tx.insert(table, values).map_err(|e| format!("{}: {e}", op.describe()))?;
                 }
                 Op::Update { table, key, values } => tx.update(table, key, values).map_err(|e| format!("{}: {e}", op.describe()))?,
+                Op::Delete { table, key } => tx.delete(table, key).map_err(|e| format!("{}: {e}", op.describe()))?,
             }
         }
         tx.finish()
@@ -79,10 +80,18 @@ pub(crate) fn apply_plan(app: &AppHandle, backups: &Backups, state: &Shared, ses
     Ok(())
 }
 
-/// Every written row must be found through its key index with the value we wrote.
+/// Every written row must be found through its key index with the value we wrote; deleted rows
+/// must be gone.
 fn verify(db: &Database, ops: &[Op]) -> Res<()> {
     for op in ops {
-        let (Op::Insert { table, key, values } | Op::Update { table, key, values }) = op;
+        let (Op::Insert { table, key, values } | Op::Update { table, key, values }) = op else {
+            let Op::Delete { table, key } = op else { unreachable!() };
+            let t = db.table(table).ok_or_else(|| format!("table {table} missing after write"))?;
+            if db.find_by_key(t, key).map_err(|e| e.to_string())?.is_some() {
+                return Err(format!("{table} {key} is still there after the delete"));
+            }
+            continue;
+        };
         let t = db.table(table).ok_or_else(|| format!("table {table} missing after write"))?;
         let row = db.find_by_key(t, key).map_err(|e| e.to_string())?.ok_or_else(|| format!("{table} {key} not found after write"))?;
         for (col, want) in values {
