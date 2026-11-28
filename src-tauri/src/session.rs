@@ -301,9 +301,18 @@ pub fn title_groups(state: State<Shared>) -> Res<Vec<catalog::GroupRow>> {
 }
 
 #[tauri::command(async)]
-pub fn carousel_view(state: State<Shared>) -> Res<catalog::CarouselView> {
+pub fn carousel_view(app: AppHandle, state: State<Shared>, sessions: State<Sessions>) -> Res<catalog::CarouselView> {
+    let mut pending_by_title: HashMap<u32, u64> = HashMap::new();
+    for e in pending(&app, &sessions)?.into_values() {
+        *pending_by_title.entry(e.title_id).or_insert(0) += 1;
+    }
     let st = state.read().map_err(err)?;
-    Ok(catalog::carousel_view(st.db.as_ref().ok_or("profile.data is not open")?))
+    let mut v = catalog::carousel_view(st.db.as_ref().ok_or("profile.data is not open")?);
+    if let Some(inv) = st.inventory() {
+        // #3: titles with no barcodes can't be in stock on the kiosk, so they never show
+        v.count_barcodes(&inv.title_counts(), &pending_by_title);
+    }
+    Ok(v)
 }
 
 #[tauri::command(async)]

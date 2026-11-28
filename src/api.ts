@@ -226,7 +226,14 @@ export type GroupRow = {
   carouselMismatch: boolean;
   carouselBlockers: string[];
 };
-export type CarouselView = { flagged: GroupRow[]; fill: GroupRow[]; maxItems: number; minItems: number };
+export type CarouselView = {
+  flagged: GroupRow[];
+  fill: GroupRow[];
+  maxItems: number;
+  minItems: number;
+  /** row key -> barcodes in inventory.data / pending in the session (empty if inventory.data is not open) */
+  barcodes: Record<string, { written: number; pending: number }>;
+};
 
 /** A pending barcode that no longer matches inventory.data (#12). */
 export interface Conflict {

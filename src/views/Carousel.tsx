@@ -63,11 +63,21 @@ export default function Carousel({ groups, onDataChanged }: { groups: GroupRow[]
 
   if (!view) return <p className="hint">{msg || "loading..."}</p>;
 
-  // the kiosk takes the first 11 that qualify; stock is only known on the kiosk
+  // #3: a title can only be in stock on the kiosk if inventory.data maps a barcode to it
+  // (pending barcodes count only after Finish, and the discs still have to be scanned in)
+  const stockBlocker = (g: GroupRow): string | null => {
+    const c = view.barcodes[g.key];
+    if (!c || c.written > 0) return null;
+    return c.pending > 0
+      ? `no barcodes written yet (${c.pending} pending: Finish in Add discs, copy inventory.data to the kiosk and scan the discs in)`
+      : "no barcodes in inventory.data, so the kiosk can't have discs for it";
+  };
+  // the kiosk takes the first 11 that qualify; whether discs are in the machine is only known on the kiosk
   let slot = 0;
   const ranked = view.flagged.map((g) => {
-    const ok = g.carouselBlockers.length === 0;
-    return { g, ok, slot: ok ? ++slot : null };
+    const blockers = [...g.carouselBlockers, ...(stockBlocker(g) ? [stockBlocker(g)!] : [])];
+    const ok = blockers.length === 0;
+    return { g, ok, blockers, slot: ok ? ++slot : null };
   });
   const eligible = slot;
 
@@ -95,8 +105,9 @@ export default function Carousel({ groups, onDataChanged }: { groups: GroupRow[]
         </div>
         <div className="form-body">
           <p className="muted note">
-            Order: Hit Movies first, then Top 20; within each, newest sort date, then box office. Only titles in stock in the kiosk count, which this app cannot see. If fewer than {view.minItems} qualify the
-            kiosk hides the carousel. Add and Move to front set the sort date to now.
+            Order: Hit Movies first, then Top 20; within each, newest sort date, then box office. Only titles in stock in the kiosk count: they need barcodes written to inventory.data (Finish in Add
+            discs) and discs scanned into the machine. This app can check the first, not the second. If fewer than {view.minItems} qualify the kiosk hides the carousel. Carousel changes are saved to
+            profile.data right away; Add and Move to front set the sort date to now.
           </p>
           {msg && <p className="muted note">{msg}</p>}
           {eligible < view.minItems && <p className="warn note">Only {eligible} flagged titles can show, fewer than {view.minItems}. The kiosk tops up from New Releases (below) or hides the carousel.</p>}
@@ -114,7 +125,7 @@ export default function Carousel({ groups, onDataChanged }: { groups: GroupRow[]
               </tr>
             </thead>
             <tbody>
-              {ranked.map(({ g, ok, slot }) => (
+              {ranked.map(({ g, ok, blockers, slot }) => (
                 <Fragment key={g.key}>
                 {slot === view.maxItems + 1 && (
                   <tr className="divider">
@@ -128,7 +139,7 @@ export default function Carousel({ groups, onDataChanged }: { groups: GroupRow[]
                   </td>
                   <td>
                     <strong>{g.name}</strong>
-                    {!ok && <div className="warn">not shown: {g.carouselBlockers.join(", ")}</div>}
+                    {!ok && <div className="warn">not shown: {blockers.join("; ")}</div>}
                     {g.carouselMismatch && <div className="warn">carousel genre set on another format only; the kiosk ignores it</div>}
                   </td>
                   <td>
@@ -161,7 +172,10 @@ export default function Carousel({ groups, onDataChanged }: { groups: GroupRow[]
                       <td>
                         <Thumb file={g.imageFile} />
                       </td>
-                      <td>{g.name}</td>
+                      <td>
+                        {g.name}
+                        {stockBlocker(g) && <div className="warn">not shown: {stockBlocker(g)}</div>}
+                      </td>
                       <td>
                         <FormatChips formats={g.formats} />
                       </td>
