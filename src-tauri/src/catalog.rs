@@ -370,6 +370,9 @@ pub struct TitleSpec {
     pub box_office_gross: f64,
     pub closed_captioned: bool,
     pub number_of_players_text: String,
+    /// Family the form was filled in for (1 movies, 2 games). When given, a product type of
+    /// another family is refused instead of silently creating the wrong kind of title (#15).
+    pub family: Option<i64>,
 }
 
 fn str_list(items: &[String]) -> RV {
@@ -445,6 +448,10 @@ pub fn plan_new_title(db: &Database, s: &TitleSpec, poster: Option<&Poster>, in_
         return Err("enter a title".into());
     }
     let (type_name, family) = type_family(db, s.product_type_id)?;
+    if let Some(f) = s.family.filter(|f| *f != family) {
+        let want = if f == GAMES { "game platform" } else { "movie format" };
+        return Err(format!("{type_name} (product type {}) is not a {want}; choose one from the list", s.product_type_id));
+    }
     let date = kiosk_date(&s.release_date)?;
     let rt = s.running_time.trim();
     if !rt.is_empty() && !(rt.split_once(':').is_some_and(|(h, m)| (1..=2).contains(&h.len()) && m.len() == 2 && h.bytes().chain(m.bytes()).all(|b| b.is_ascii_digit()))) {
@@ -1145,5 +1152,10 @@ mod tests {
         let p = plan_new_title(&db, &game, None, &HashSet::new()).unwrap();
         assert_eq!(p.result.long_name, "Game Nintendo Switch");
         assert_eq!(p.ops.len(), 1);
+        // #15: a game type sent for a movie (or the other way round) is refused when family is given
+        let wrong = TitleSpec { family: Some(MOVIES), ..game.clone() };
+        assert!(plan_new_title(&db, &wrong, None, &HashSet::new()).unwrap_err().contains("not a movie format"));
+        let wrong = TitleSpec { family: Some(GAMES), ..spec.clone() };
+        assert!(plan_new_title(&db, &wrong, None, &HashSet::new()).unwrap_err().contains("not a game platform"));
     }
 }

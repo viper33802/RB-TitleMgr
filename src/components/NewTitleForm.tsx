@@ -33,7 +33,7 @@ export default function NewTitleForm({
   const initialFamily = familyProp ?? lookups.types.find((t) => t.id === initialTypeId)?.family ?? 1;
   const [family, setFamily] = useState(initialFamily);
   const typeFits = (id: number | null) => id != null && lookups.types.find((t) => t.id === id)?.family === initialFamily && (initialFamily !== 1 || MOVIE_TYPES.includes(id));
-  const [typeId, setTypeId] = useState<number>(typeFits(initialTypeId) ? initialTypeId! : initialFamily === 1 ? 1 : 18);
+  const [typeId, setTypeId] = useState<number | null>(typeFits(initialTypeId) ? initialTypeId! : initialFamily === 1 ? 1 : 18);
   const [title, setTitle] = useState(initialTitle);
   const [releaseDate, setReleaseDate] = useState("");
   const [ratingId, setRatingId] = useState<number | null>(null);
@@ -62,7 +62,11 @@ export default function NewTitleForm({
   );
   const ratings = useMemo(() => lookups.ratings.filter((r) => r.family === family), [lookups, family]);
   const familyGenres = useMemo(() => lookups.genres.filter((g) => g.family === family), [lookups, family]);
-  const type = lookups.types.find((t) => t.id === typeId);
+  // typeId may hold an id that is not in this family's list (a default or an IGDB platform this
+  // profile.data has no product type for); then the select shows "choose..." and Create is off,
+  // instead of showing the first option while saving the hidden id (#15).
+  const typeOk = typeId != null && types.some((t) => t.id === typeId);
+  const type = typeOk ? lookups.types.find((t) => t.id === typeId) : undefined;
   const rating = lookups.ratings.find((r) => r.id === ratingId);
 
   const switchFamily = (f: number) => {
@@ -122,7 +126,15 @@ export default function NewTitleForm({
     setLooking(`Loading ${h.title}...`);
     setLookupMsg("");
     try {
-      apply(family === 1 ? await api.tmdbMovie(h.id) : await api.igdbGame(h.id, h.productTypeId ?? typeId));
+      if (family === 1) apply(await api.tmdbMovie(h.id));
+      else {
+        // 0 = no product type: the prefill then leaves the platform unchosen
+        apply(await api.igdbGame(h.id, h.productTypeId ?? 0));
+        if (h.productTypeId == null) {
+          setTypeId(null);
+          setNotes((n) => [`IGDB: ${h.platform}. This profile.data has no ${h.platform} product type; choose a platform.`, ...n]);
+        }
+      }
       setHits(null);
     } catch (e) {
       setLookupMsg(String(e));
@@ -144,6 +156,7 @@ export default function NewTitleForm({
 
   const runtimeOk = !runningTime.trim() || /^\d{1,2}:\d{2}$/.test(runningTime.trim());
   const create = async () => {
+    if (!typeOk || typeId == null) return setMsg(`choose a ${family === 1 ? "format" : "platform"}`);
     if (ratingId == null) return setMsg("choose a rating");
     if (!runtimeOk) return setMsg("runtime must be H:MM, e.g. 1:42");
     const spec: TitleSpec = {
@@ -160,6 +173,7 @@ export default function NewTitleForm({
       boxOfficeGross: Number(gross) || 0,
       closedCaptioned: cc,
       numberOfPlayersText: players,
+      family,
     };
     setBusy(true);
     setMsg("");
@@ -222,7 +236,8 @@ export default function NewTitleForm({
       </label>
       <label className="row">
         <span>{movie ? "Format" : "Platform"}</span>
-        <select value={typeId} onChange={(e) => setTypeId(Number(e.target.value))}>
+        <select value={typeOk ? typeId! : ""} onChange={(e) => setTypeId(e.target.value ? Number(e.target.value) : null)}>
+          {!typeOk && <option value="">choose...</option>}
           {types.map((t) => (
             <option key={t.id} value={t.id}>
               {t.name}
@@ -305,7 +320,7 @@ export default function NewTitleForm({
         {preview && <img className="poster-thumb" src={preview} alt="" />}
       </div>
       <div className="toolbar flat">
-        <button className="primary" onClick={create} disabled={busy || !title.trim() || !releaseDate || ratingId == null}>
+        <button className="primary" onClick={create} disabled={busy || !typeOk || !title.trim() || !releaseDate || ratingId == null}>
           {busy ? "Creating..." : submitLabel}
         </button>
         <button onClick={onCancel} disabled={busy}>

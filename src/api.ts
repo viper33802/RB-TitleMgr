@@ -111,6 +111,7 @@ export type TitleSpec = {
   boxOfficeGross: number;
   closedCaptioned: boolean;
   numberOfPlayersText: string;
+  family?: number;
 };
 export type BarcodeOption = { barcode: string; status: string; rentals: number; suitable: boolean; note: string };
 export type BarcodeOptions = { options: BarcodeOption[]; nextFree: string | null };
