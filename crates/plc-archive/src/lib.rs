@@ -504,6 +504,73 @@ pub fn rewrite_each(src: impl AsRef<Path>, dst: impl AsRef<Path>, mut f: impl Fn
     Ok(changed)
 }
 
+/// Writes the barcode digits of a raw record into `buf` without allocating; returns the digits.
+fn raw_barcode<'a>(r: &[u8], buf: &'a mut [u8; 280]) -> &'a [u8] {
+    let zeros = r[0] as usize;
+    let mut v = u64::from_le_bytes(r[1..9].try_into().unwrap());
+    let mut tail = [0u8; 20];
+    let mut n = 0;
+    loop {
+        tail[19 - n] = b'0' + (v % 10) as u8;
+        n += 1;
+        v /= 10;
+        if v == 0 {
+            break;
+        }
+    }
+    buf[..zeros].fill(b'0');
+    buf[zeros..zeros + n].copy_from_slice(&tail[20 - n..]);
+    &buf[..zeros + n]
+}
+
+fn raw_cmp(a: &[u8], b: &[u8]) -> Ordering {
+    let (mut x, mut y) = ([0u8; 280], [0u8; 280]);
+    raw_barcode(a, &mut x).cmp(raw_barcode(b, &mut y))
+}
+
+impl Archive {
+    /// Records that sit below the record before them (0 for a sorted file).
+    pub fn count_out_of_order(&self) -> (u64, Vec<String>) {
+        let mut n = 0;
+        let mut sample = Vec::new();
+        for i in 1..self.len() {
+            if raw_cmp(self.rec(i - 1), self.rec(i)) == Ordering::Greater {
+                n += 1;
+                if sample.len() < 8 {
+                    sample.push(Inventory::decode(self.rec(i)).barcode);
+                }
+            }
+        }
+        (n, sample)
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct SortReport {
+    pub records: u64,
+    /// Records whose position changed.
+    pub moved: u64,
+}
+
+/// Write `src` to `dst` with its records in barcode order (stable, so duplicates keep their
+/// relative order). Same header, same records. Nearly sorted files sort in about linear time.
+pub fn sort_rewrite(src: impl AsRef<Path>, dst: impl AsRef<Path>) -> Result<SortReport> {
+    let a = Archive::open(&src)?;
+    let n = a.len();
+    let mut idx: Vec<u32> = (0..u32::try_from(n).map_err(|_| Error::BadLength)?).collect();
+    idx.sort_by(|&x, &y| raw_cmp(a.rec(x as u64), a.rec(y as u64)));
+    let moved = idx.iter().enumerate().filter(|&(i, &j)| i as u32 != j).count() as u64;
+    let file = File::create(&dst)?;
+    let mut w = std::io::BufWriter::with_capacity(8 << 20, file);
+    w.write_all(&a.map[..HEADER_LEN])?;
+    for &j in &idx {
+        w.write_all(a.rec(j as u64))?;
+    }
+    let f = w.into_inner().map_err(|e| Error::Io(e.into_error()))?;
+    f.sync_all()?;
+    Ok(SortReport { records: n, moved })
+}
+
 /// Create an empty archive (header only), like `Archive.Create`.
 pub fn create(path: impl AsRef<Path>, origin_machine: &str, created_on_utc: &str) -> Result<()> {
     let mut h = vec![0u8; HEADER_LEN];
@@ -558,6 +625,37 @@ mod tests {
         let same = dir.path().join("same.data");
         rewrite(&p, &same, &[]).unwrap();
         assert_eq!(std::fs::read(&p).unwrap(), std::fs::read(&same).unwrap());
+    }
+
+    #[test]
+    fn sort_rewrite_fixes_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("inv.data");
+        create(&p, "TESTBOX", "20261123000000").unwrap();
+        // "10" sorts before "9" (ordinal), leading zeros sort first; duplicates keep their order
+        let recs = [("200000032", 1), ("0079", 2), ("9", 3), ("10", 4), ("200000032", 5), ("00", 6), ("0", 7)];
+        let mut f = OpenOptions::new().append(true).open(&p).unwrap();
+        for (b, t) in recs {
+            f.write_all(&inv(b, t).encode().unwrap()).unwrap();
+        }
+        drop(f);
+        let a = Archive::open(&p).unwrap();
+        assert!(a.verify_sorted().is_err());
+        assert_eq!(a.count_out_of_order().0, 4);
+        let out = dir.path().join("out.data");
+        let r = sort_rewrite(&p, &out).unwrap();
+        assert_eq!(r.records, 7);
+        let o = Archive::open(&out).unwrap();
+        let got: Vec<(String, u32)> = o.range(0, 10).into_iter().map(|x| (x.barcode, x.title_id)).collect();
+        let want: Vec<(String, u32)> =
+            [("0", 7), ("00", 6), ("0079", 2), ("10", 4), ("200000032", 1), ("200000032", 5), ("9", 3)].iter().map(|(b, t)| (b.to_string(), *t)).collect();
+        assert_eq!(got, want);
+        assert_eq!(o.verify_sorted(), Ok(vec![5]));
+        assert_eq!(o.count_out_of_order().0, 0);
+        // a sorted file comes out byte-identical
+        let again = dir.path().join("again.data");
+        assert_eq!(sort_rewrite(&out, &again).unwrap().moved, 0);
+        assert_eq!(std::fs::read(&out).unwrap(), std::fs::read(&again).unwrap());
     }
 
     #[test]

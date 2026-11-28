@@ -80,6 +80,12 @@ export default function Maintenance({ tables, onDataChanged }: { tables: string[
       <div className="form-body">
         <h3>inventory.data</h3>
         <Action
+          title="Sort inventory.data"
+          help="Puts every record back in barcode order. The kiosk and Finish both look barcodes up by binary search, so records out of place make barcodes unfindable and make Finish refuse to write. Use it when the integrity check says OUT OF ORDER or Finish says the file was already out of order. Records are only moved, never changed; pending Add discs changes are kept."
+          run={(d) => api.maintInventory("sortInventory", scope, d)}
+          onApplied={onDataChanged}
+        />
+        <Action
           title="Clear stale thinning statuses"
           help="Thinned, Rebalancing and Redeployment are Redbox's thin orders; the kiosk's thin job could pull reused barcodes that still carry them. Sets them to Known across the file. Damaged, WrongTitle, Fraud, PR1 and PR2 are kept (they are cleared only when a barcode is reused)."
           run={(d) => api.maintInventory("clearThinning", scope, d)}

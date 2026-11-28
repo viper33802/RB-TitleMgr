@@ -135,6 +135,18 @@ fn peek_session(app: &AppHandle, sessions: &Sessions) -> Res<Option<Session>> {
     Ok(g.clone())
 }
 
+/// After the app itself rewrites inventory.data outside Finish (e.g. Maintenance > Sort), move
+/// an open session's fingerprint along so Finish does not mistake it for an outside change.
+pub(crate) fn refresh_inventory_fingerprint(app: &AppHandle, sessions: &Sessions, path: &str) -> Res<()> {
+    if peek_session(app, sessions)?.is_some_and(|s| s.inventory_fp.is_some()) {
+        with_session(app, sessions, |s| {
+            s.inventory_fp = fingerprint(path);
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
 pub(crate) fn log(app: &AppHandle, sessions: &Sessions, text: &str) -> Res<()> {
     with_session(app, sessions, |s| {
         s.log.push(LogEntry { time: now(), text: text.to_string() });
@@ -623,7 +635,18 @@ pub(crate) fn replace_inventory(
         if a.len() != before + added {
             return Err(format!("record count {} != {} + {}", a.len(), before, added));
         }
-        a.verify_sorted().map_err(|i| format!("new file is out of order at record {i}"))?;
+        if let Err(i) = a.verify_sorted() {
+            // Say whether the change did this or the file was already out of order
+            let (n, sample) = Archive::open(path).map_err(err)?.count_out_of_order();
+            if n > 0 {
+                return Err(format!(
+                    "inventory.data was already out of order before this change ({n} record(s) out of place, e.g. barcode {}). \
+                     Run Tools > Maintenance > Sort inventory.data, then try again; pending changes are kept.",
+                    sample.first().map(String::as_str).unwrap_or("?")
+                ));
+            }
+            return Err(format!("new file is out of order at record {i}"));
+        }
         verify(&a)?;
         Ok(a.len())
     })();

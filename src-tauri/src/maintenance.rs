@@ -102,6 +102,9 @@ pub fn maint_inventory(
     scope: InvScope,
     dry_run: bool,
 ) -> Res<MaintResult> {
+    if action == "sortInventory" {
+        return sort_inventory(&app, &backups, &state, &sessions, dry_run);
+    }
     let change = |r: &mut plc_archive::Inventory| -> bool {
         match action.as_str() {
             "clearThinning" if thinning(r.code) => {
@@ -160,6 +163,37 @@ pub fn maint_inventory(
     )?;
     let r = MaintResult::done(count, sample, "barcodes", what);
     session::log(&app, &sessions, &format!("maintenance: {}", r.message))?;
+    Ok(r)
+}
+
+/// Puts inventory.data back in barcode order. The kiosk and Finish both binary-search the file,
+/// so one record out of place hides barcodes and makes Finish refuse to write.
+/// Pending barcode changes are kept: they are written by Finish afterwards.
+fn sort_inventory(app: &AppHandle, backups: &Backups, state: &Shared, sessions: &Sessions, dry_run: bool) -> Res<MaintResult> {
+    const WHAT: &str = "moved back into barcode order";
+    let (count, sample) = {
+        let st = state.read().map_err(err)?;
+        st.inventory().ok_or("inventory.data is not open")?.count_out_of_order()
+    };
+    if dry_run || count == 0 {
+        let mut r = MaintResult::preview(count, sample, "records", WHAT);
+        if count == 0 {
+            r.message = "Nothing to change: inventory.data is already in order.".into();
+        }
+        return Ok(r);
+    }
+    let path = settings::load(app).inventory_path;
+    check_writable(&path, "inventory.data")?;
+    if state.read().map_err(err)?.inv_fp != fingerprint(&path) {
+        return Err("inventory.data was changed outside the app since it was opened; re-open it in Settings first".into());
+    }
+    ensure_session_backup(app, backups, state)?;
+    replace_inventory(state, &path, |src, tmp| plc_archive::sort_rewrite(src, tmp).map(|_| 0).map_err(err), |_| Ok(()))?;
+    // the open session's fingerprint must follow the file, or Finish would think it was changed outside
+    session::refresh_inventory_fingerprint(app, sessions, &path)?;
+    let mut r = MaintResult::done(count, sample, "records", WHAT);
+    r.message = format!("Sorted inventory.data: {} out-of-place record(s) moved back into barcode order.", thousands(count));
+    session::log(app, sessions, &format!("maintenance: {}", r.message))?;
     Ok(r)
 }
 

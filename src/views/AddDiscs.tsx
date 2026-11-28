@@ -61,6 +61,9 @@ export default function AddDiscs({
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState("");
   const [report, setReport] = useState<FinishReport | null>(null);
+  // Finish errors get their own banner in the Session panel: the shared msg line is in the other
+  // pane and is cleared by the next search, so a failed Finish looked like it did nothing (#2).
+  const [finishErr, setFinishErr] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
   const barcodeRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
@@ -255,13 +258,15 @@ export default function AddDiscs({
       : "No barcode changes are pending. Close the session?";
     if (!(await ask(text, { title: "Finish", okLabel: "Finish", cancelLabel: "Cancel" }))) return;
     setBusy("Finishing...");
+    setFinishErr("");
+    setReport(null);
     try {
       const r = await api.sessionFinish();
       setReport(r);
       updateSession(await api.sessionGet());
       onDataChanged();
     } catch (e) {
-      setMsg(String(e));
+      setFinishErr(String(e));
     } finally {
       setBusy("");
     }
@@ -492,8 +497,15 @@ export default function AddDiscs({
           <button className="primary" onClick={finish} disabled={!!busy || !session?.active}>
             Finish
           </button>
+          <span className="muted">{busy === "Finishing..." ? busy : ""}</span>
         </div>
         <div className="form-body">
+          {finishErr && (
+            <div className="banner error-banner">
+              <strong>Finish did not write anything.</strong> {finishErr}
+              <div className="muted">The pending changes are kept; Finish again once this is fixed.</div>
+            </div>
+          )}
           {session?.active && session.fromEarlierRun && session.edits.length > 0 && (
             <div className="banner">
               Unfinished session from {session.started}: {session.edits.length} barcode change(s) not written yet. Finish writes them;{" "}
