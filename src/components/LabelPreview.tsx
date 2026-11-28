@@ -61,11 +61,12 @@ export default function LabelPreview({
       );
     });
   }
-  layout.squares.forEach((sq, i) =>
+  layout.squares.forEach((sq, i) => {
+    if (sq.fill === "none" || sq.size <= 0) return; // not drawn (#10), same as the PDF
     els.push(
       <rect key={`s${i}`} x={ox + sq.x} y={oy + sq.y} width={sq.size} height={sq.size} fill={sq.fill === "black" ? "#000" : format ? rgbCss(format.rgb) : "#ccc"} stroke="#999" strokeWidth={0.05} />,
-    ),
-  );
+    );
+  });
   const fontMm = layout.fontSizePt / PT_PER_MM;
   const chars = [...titleCode];
   const half = Math.floor(chars.length / 2);

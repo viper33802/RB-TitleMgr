@@ -95,9 +95,10 @@ export default function LayoutEditor({
                 <td>{n(s.y, (y) => set({ y }))}</td>
                 <td>{n(s.size, (size) => set({ size }))}</td>
                 <td>
-                  <select value={s.fill} onChange={(e) => set({ fill: e.target.value as "format" | "black" })}>
+                  <select value={s.fill} onChange={(e) => set({ fill: e.target.value as "format" | "black" | "none" })}>
                     <option value="format">Format colour</option>
                     <option value="black">Black</option>
+                    <option value="none">None</option>
                   </select>
                 </td>
               </tr>

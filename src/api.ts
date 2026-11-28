@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 
 export type MediaFormat = { id: number; name: string; rgb: [number, number, number] };
 export type CodePlacement = { x: number; y: number; w: number; h: number; rotated: boolean };
-export type Square = { x: number; y: number; size: number; fill: "format" | "black" };
+export type Square = { x: number; y: number; size: number; fill: "format" | "black" | "none" };
 export type TextPart = "barcodeHead" | "barcodeTail" | "titleHead" | "titleTail";
 export type TextCell = { x: number; y: number; part: TextPart };
 export type Layout = {

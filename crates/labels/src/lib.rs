@@ -65,6 +65,8 @@ pub struct CodePlacement {
 pub enum SquareFill {
     Format,
     Black,
+    /// Not drawn (turns a square off without losing its position, #10).
+    None,
 }
 
 /// Filled "security" square, relative to the label origin (mm).
@@ -300,6 +302,9 @@ fn draw_label(c: &mut Content, l: &Label, layout: &Layout, formats: &[MediaForma
 
     // security squares
     for s in &layout.squares {
+        if s.size <= 0.0 {
+            continue;
+        }
         match s.fill {
             SquareFill::Format => {
                 let [r, g, b] = fmt.rgb;
@@ -308,6 +313,7 @@ fn draw_label(c: &mut Content, l: &Label, layout: &Layout, formats: &[MediaForma
             SquareFill::Black => {
                 c.set_fill_gray(0.0);
             }
+            SquareFill::None => continue,
         }
         fill_rect(c, ox + s.x, oy + s.y, s.size, s.size);
     }
@@ -352,6 +358,29 @@ mod tests {
         assert_eq!(title_code("A"), "AA");
         assert_eq!(title_code("3:10 to Yuma (2007)"), "310TOYMA2007");
         assert_eq!(title_code(""), "");
+    }
+
+    /// #10: a square with Fill = None (or size 0) draws nothing; only Format squares set an RGB fill.
+    #[test]
+    fn square_fill_none_draws_nothing() {
+        let label = Label { position: 1, barcode: "200000001".into(), format_id: 6, title: "Test".into() };
+        let formats = default_formats();
+        let rgb_fills = |layout: &Layout| {
+            let pdf = render_sheet(std::slice::from_ref(&label), layout, &formats).unwrap();
+            String::from_utf8_lossy(&pdf).matches(" rg\n").count()
+        };
+        let mut l = Layout::default();
+        let format_squares = l.squares.iter().filter(|s| s.fill == SquareFill::Format).count();
+        assert_eq!(rgb_fills(&l), format_squares);
+        l.squares[0].fill = SquareFill::None;
+        assert_eq!(rgb_fills(&l), format_squares - 1);
+        l.squares[2].size = 0.0;
+        assert_eq!(rgb_fills(&l), format_squares - 2);
+        // a fractional size is drawn at that size
+        l.squares[1].size = 1.5;
+        let pdf = String::from_utf8_lossy(&render_sheet(&[label.clone()], &l, &formats).unwrap()).to_string();
+        let w = format!("{} {}", (1.5 * PT_PER_MM) as f32, (1.5 * PT_PER_MM) as f32);
+        assert!(pdf.contains(&format!("{w} re")), "1.5 mm square missing");
     }
 
     #[test]
