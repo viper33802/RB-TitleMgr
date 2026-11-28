@@ -65,6 +65,8 @@ export type Status = {
   inventoryRecords: number;
   inventoryOrigin: string;
   inventoryCreated: string;
+  inventoryOutOfOrder: number;
+  inventoryUnsortedSample: string[];
   errors: string[];
 };
 

@@ -19,6 +19,10 @@ pub struct AppState {
     /// ProductCatalog id -> long_name, for labelling inventory rows
     pub(crate) title_names: HashMap<u32, String>,
     pub(crate) errors: Vec<String>,
+    /// Records out of barcode order in inventory.data and a few sample barcodes, checked when the
+    /// file is opened (#13). Every barcode lookup binary-searches the file, so while this is
+    /// non-zero lookups can miss barcodes that are there.
+    pub(crate) inv_unsorted: (u64, Vec<String>),
     /// Size + modification time when the app opened (or last wrote) each file; a write refuses
     /// to run if the file changed outside the app in between.
     pub(crate) profile_fp: Option<Fingerprint>,
@@ -42,6 +46,18 @@ pub fn fingerprint(path: &str) -> Option<Fingerprint> {
 impl AppState {
     pub fn inventory(&self) -> Option<&Archive> {
         self.inv.as_ref()
+    }
+
+    /// Why barcodes can't be assigned right now: inventory.data is out of order (#13).
+    pub(crate) fn unsorted_error(&self) -> Option<String> {
+        let (n, sample) = &self.inv_unsorted;
+        (*n > 0).then(|| {
+            format!(
+                "inventory.data is out of order ({n} record(s) out of place, e.g. barcode {}), so barcode lookups are unreliable. \
+                 Run Tools > Maintenance > Sort inventory.data first.",
+                sample.first().map(String::as_str).unwrap_or("?")
+            )
+        })
     }
 
     /// Title ids that inventory.data has records for (one pass; empty if it is not open).
@@ -88,6 +104,9 @@ pub struct Status {
     inventory_records: u64,
     inventory_origin: String,
     inventory_created: String,
+    /// Records out of barcode order (0 = sorted), checked when the file was opened (#13).
+    inventory_out_of_order: u64,
+    inventory_unsorted_sample: Vec<String>,
     errors: Vec<String>,
 }
 
@@ -104,6 +123,8 @@ fn status_of(st: &AppState) -> Status {
         inventory_records: st.inv.as_ref().map(|a| a.len()).unwrap_or(0),
         inventory_origin: h.as_ref().map(|h| h.origin_machine.clone()).unwrap_or_default(),
         inventory_created: h.map(|h| h.created_on).unwrap_or_default(),
+        inventory_out_of_order: st.inv_unsorted.0,
+        inventory_unsorted_sample: st.inv_unsorted.1.clone(),
         errors: st.errors.clone(),
     }
 }
@@ -115,6 +136,7 @@ pub fn open_from_settings(st: &mut AppState, s: &Settings) {
     st.title_names.clear();
     st.profile_fp = None;
     st.inv_fp = None;
+    st.inv_unsorted = (0, Vec::new());
     if !s.profile_path.is_empty() {
         // roll back a change that was interrupted by a crash or power loss
         match vistadb3::recover(&s.profile_path) {
@@ -134,6 +156,7 @@ pub fn open_from_settings(st: &mut AppState, s: &Settings) {
     if !s.inventory_path.is_empty() {
         match Archive::open(&s.inventory_path) {
             Ok(a) => {
+                st.inv_unsorted = a.count_out_of_order();
                 st.inv = Some(a);
                 st.inv_fp = fingerprint(&s.inventory_path);
             }

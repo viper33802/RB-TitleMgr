@@ -73,6 +73,13 @@ export default function App() {
         </span>
         <ThemeToggle />
       </header>
+      {!!status?.inventoryOutOfOrder && (
+        <div className="banner error-banner app-banner">
+          inventory.data is out of order: {status.inventoryOutOfOrder.toLocaleString()} record(s) out of place (e.g. barcode{" "}
+          {status.inventoryUnsortedSample[0] ?? "?"}). Barcode lookups are unreliable and adding discs is blocked until it is sorted.{" "}
+          <button onClick={() => setTab("Tools")}>Tools → Maintenance → Sort inventory.data</button>
+        </div>
+      )}
       <main>
         <section className="view" style={show("Add discs")}>
           <AddDiscs

@@ -397,7 +397,8 @@ pub fn barcode_options(app: AppHandle, state: State<Shared>, sessions: State<Ses
     options.sort_by(|a, b| b.suitable.cmp(&a.suitable).then(a.rentals.cmp(&b.rentals)).then(a.barcode.cmp(&b.barcode)));
     let start = settings::load(&app).labels.barcode_start;
     let taken: HashSet<String> = edits.keys().cloned().chain(on_sheet).collect();
-    let next_free = next_free(inv, if start.trim().is_empty() { "200000000" } else { &start }, &taken).ok();
+    // an unsorted file can hide used barcodes from the search (#13)
+    let next_free = if st.unsorted_error().is_some() { None } else { next_free(inv, if start.trim().is_empty() { "200000000" } else { &start }, &taken).ok() };
     Ok(BarcodeOptions { options, next_free })
 }
 
@@ -423,6 +424,9 @@ pub fn barcode_check(app: AppHandle, state: State<Shared>, sessions: State<Sessi
     }
     let st = state.read().map_err(err)?;
     let inv = st.inventory().ok_or("inventory.data is not open")?;
+    if st.unsorted_error().is_some() {
+        return Ok(BarcodeCheck { state: "invalid".into(), message: "can't check: inventory.data is out of order (Tools > Maintenance > Sort inventory.data)".into() });
+    }
     Ok(match inv.find(b) {
         None => BarcodeCheck { state: "new".into(), message: "new barcode".into() },
         Some((_, r)) if r.title_id == product_id => {
@@ -536,6 +540,9 @@ pub fn disc_add(
     let (title, edit) = {
         let st = state.read().map_err(err)?;
         let inv = st.inventory().ok_or("inventory.data is not open")?;
+        if let Some(e) = st.unsorted_error() {
+            return Err(e);
+        }
         let title = st.title_names.get(&product_id).cloned().ok_or_else(|| format!("title {product_id} is not in profile.data"))?;
         let existing = inv.find(&b).map(|(_, r)| r);
         let edit = match existing {
@@ -678,6 +685,7 @@ pub(crate) fn replace_inventory(
     }
     st.inv = Some(Archive::open(path).map_err(err)?);
     st.inv_fp = fingerprint(path);
+    st.inv_unsorted = (0, Vec::new()); // the new file passed verify_sorted above
     Ok(n)
 }
 
@@ -937,6 +945,35 @@ mod tests {
         assert_eq!(c[0].found, "title 300047 The Enforcer (Known, 4 rentals)");
         assert_eq!(c[1].found, "title 300070 (Known, 9 rentals)");
         assert_eq!(c[2].found, "not in inventory.data");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #13: an out-of-order inventory.data is detected when it is opened, blocks barcode work,
+    /// and a sorted file clears it
+    #[test]
+    fn unsorted_inventory_detected_on_open() {
+        let dir = std::env::temp_dir().join(format!("rbtm-unsorted-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("inv.data");
+        let write = |order: &[&str]| {
+            let _ = std::fs::remove_file(&p);
+            plc_archive::create(&p, "TEST", "20261128000000").unwrap();
+            let mut f = std::fs::OpenOptions::new().append(true).open(&p).unwrap();
+            for b in order {
+                f.write_all(&inv(b, 300047, StatusCode::Known, 0).encode().unwrap()).unwrap();
+            }
+        };
+        let settings = crate::settings::Settings { inventory_path: p.to_string_lossy().into(), ..Default::default() };
+        let mut st = crate::data::AppState::default();
+        write(&["200000010", "200000030", "200000020", "200000040"]);
+        crate::data::open_from_settings(&mut st, &settings);
+        assert_eq!(st.inv_unsorted, (1, vec!["200000020".to_string()]));
+        assert!(st.unsorted_error().unwrap().contains("Sort inventory.data"));
+        write(&["200000010", "200000020", "200000030", "200000040"]);
+        crate::data::open_from_settings(&mut st, &settings);
+        assert_eq!(st.inv_unsorted.0, 0);
+        assert!(st.unsorted_error().is_none());
+        st.inv = None;
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
