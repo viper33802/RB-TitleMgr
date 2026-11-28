@@ -1,6 +1,12 @@
 import { ask } from "@tauri-apps/plugin-dialog";
 import { useState } from "react";
 import { api, type CheckReport, type InvScope, type MaintResult } from "../api";
+import HelpTip from "../components/HelpTip";
+
+/** Tooltip text: what it does, when to run it, what it writes (#11). */
+const help = (what: string, when: string, writes: string) => `What: ${what}\n\nWhen: ${when}\n\nWrites: ${writes}`;
+// ensure_session_backup: one snapshot of both files before the first change of each app session
+const BACKUP = "Both files are backed up before the first change of each app session (if Backups are on); restore from Settings > Backups.";
 
 const STATUSES = ["", "Known", "WrongTitle", "Damaged", "Thinned", "PR1", "PR2", "Fraud", "Rebalancing", "Redeployment"];
 const PROTECTED = ["Store", "Market", "Banner", "Vendor", "Version"];
@@ -8,13 +14,13 @@ const PROTECTED = ["Store", "Market", "Banner", "Vendor", "Version"];
 type Run = (dryRun: boolean) => Promise<MaintResult>;
 
 /** One maintenance action: count first, then apply (with confirmation). */
-function Action({ title, help, run, children, onApplied }: { title: string; help: string; run: Run; children?: React.ReactNode; onApplied: () => void }) {
+function Action({ title, summary, tip, run, children, onApplied }: { title: string; summary: string; tip: string; run: Run; children?: React.ReactNode; onApplied: () => void }) {
   const [res, setRes] = useState<MaintResult | null>(null);
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState("");
   const [ok, setOk] = useState(false);
   const go = async (dry: boolean) => {
-    if (!dry && res && !(await ask(`Change ${res.count.toLocaleString()} ${res.noun}: ${res.change}?\n\nA backup is taken first.`, { title, kind: "warning", okLabel: "Apply", cancelLabel: "Cancel" }))) return;
+    if (!dry && res && !(await ask(`Change ${res.count.toLocaleString()} ${res.noun}: ${res.change}?\n\nIf this is the first change since the app started, both files are backed up first (Settings > Backups).`, { title, kind: "warning", okLabel: "Apply", cancelLabel: "Cancel" }))) return;
     setBusy(dry ? "Counting..." : "Applying...");
     setMsg("");
     try {
@@ -34,6 +40,7 @@ function Action({ title, help, run, children, onApplied }: { title: string; help
     <div className="maint">
       <div className="toolbar flat">
         <strong>{title}</strong>
+        <HelpTip text={tip} />
         <button onClick={() => go(true)} disabled={!!busy}>
           Count
         </button>
@@ -42,7 +49,7 @@ function Action({ title, help, run, children, onApplied }: { title: string; help
         </button>
         <span className="muted">{busy}</span>
       </div>
-      <p className="muted">{help}</p>
+      <p className="muted">{summary}</p>
       {children}
       {res && (
         <p className={res.count ? "warn" : "muted"}>
@@ -78,22 +85,41 @@ export default function Maintenance({ tables, onDataChanged }: { tables: string[
   return (
     <div className="pane maintenance">
       <div className="form-body">
+        <p className="muted">
+          Count shows what would change; Apply makes the change.
+          <HelpTip text="Every action: Count is read-only and shows how many records would change, with examples. Apply asks to confirm, then writes. Before the first change of each app session both files are backed up (if Backups are on in Settings); restore from Settings > Backups. Hover the (i) next to an action for what it does and when to use it." />
+        </p>
         <h3>inventory.data</h3>
         <Action
           title="Sort inventory.data"
-          help="Puts every record back in barcode order. The kiosk and Finish both look barcodes up by binary search, so records out of place make barcodes unfindable and make Finish refuse to write. Use it when the integrity check says OUT OF ORDER or Finish says the file was already out of order. Records are only moved, never changed; pending Add discs changes are kept."
+          summary="Puts every record back in barcode order."
+          tip={help(
+            "Moves out-of-place records back into barcode order. The kiosk and Finish look barcodes up by binary search, so a record out of place hides barcodes and makes Finish refuse to write. Records are only moved, never changed.",
+            "When the red 'out of order' banner shows, the integrity check says OUT OF ORDER, or Finish says the file was already out of order. Not needed otherwise.",
+            `inventory.data (new file, checked, then swapped in). Pending Add discs changes are kept. ${BACKUP}`,
+          )}
           run={(d) => api.maintInventory("sortInventory", scope, d)}
           onApplied={onDataChanged}
         />
         <Action
           title="Clear stale thinning statuses"
-          help="Thinned, Rebalancing and Redeployment are Redbox's thin orders; the kiosk's thin job could pull reused barcodes that still carry them. Sets them to Known across the file. Damaged, WrongTitle, Fraud, PR1 and PR2 are kept (they are cleared only when a barcode is reused)."
+          summary="Sets Thinned, Rebalancing and Redeployment to Known."
+          tip={help(
+            "Thinned, Rebalancing and Redeployment are Redbox's old thin orders; the kiosk's thin job could pull discs that still carry them. Sets them to Known across the file. Damaged, WrongTitle, Fraud, PR1 and PR2 are kept (they are cleared only when a barcode is reused).",
+            "Once, on the inventory.data that came from Redbox, before putting discs back in the kiosk. Running it again is harmless (nothing left to change).",
+            `inventory.data, in place. ${BACKUP}`,
+          )}
           run={(d) => api.maintInventory("clearThinning", scope, d)}
           onApplied={onDataChanged}
         />
         <Action
           title="Reset rental counts"
-          help="Sets rental counts to 0 within the scope. Counts only decide which copy of a title is vended first, and they are the only wear indicator for original Redbox discs, so narrow the scope where you can."
+          summary="Sets rental counts to 0 within the scope below."
+          tip={help(
+            "Sets rental counts to 0 for the barcodes in the scope (title, barcode prefix, status; empty = all). Counts only decide which copy of a title the kiosk vends first, and they are the only wear indicator for original Redbox discs.",
+            "Rarely: e.g. after replacing a worn disc but keeping its barcode. Narrow the scope to that title or barcode; resetting everything loses the wear history.",
+            `inventory.data, in place. ${BACKUP}`,
+          )}
           run={(d) => api.maintInventory("resetRentals", scope, d)}
           onApplied={onDataChanged}
         >
@@ -116,19 +142,34 @@ export default function Maintenance({ tables, onDataChanged }: { tables: string[
         <h3>profile.data</h3>
         <Action
           title="Clear the carousel"
-          help="Removes genres Hit Movies (1020) and Top 20 Movies (1093) from every title and restores the sort date to the release date."
+          summary="Takes every title out of the carousel."
+          tip={help(
+            "Removes genres Hit Movies (1020) and Top 20 Movies (1093) from every title and restores each sort date to its release date.",
+            "To start the carousel from scratch before choosing titles in Titles > Carousel. To take out a single title, use Remove there instead.",
+            `profile.data. ${BACKUP}`,
+          )}
           run={(d) => api.maintProfile("clearCarousel", "", "", d)}
           onApplied={onDataChanged}
         />
         <Action
           title="Clear do-not-rent dates"
-          help="Removes do_not_rent_date from every title. The kiosk does not rent a title on or after that date."
+          summary="Makes titles Redbox retired rentable again."
+          tip={help(
+            "Removes do_not_rent_date from every title. The kiosk does not rent a title on or after that date.",
+            "When titles you still stock show as not rentable on the kiosk because Redbox had retired them.",
+            `profile.data. ${BACKUP}`,
+          )}
           run={(d) => api.maintProfile("clearDoNotRent", "", "", d)}
           onApplied={onDataChanged}
         />
         <Action
           title="Remove a field"
-          help="Removes one field from every record of a table. Store, Market, Banner, Vendor and Version (kiosk identity, tax and pricing) and fields the kiosk needs (ids, names, product lists) are refused."
+          summary="Advanced: removes one field from every record of a table."
+          tip={help(
+            "Removes one field from every record of the chosen table. Store, Market, Banner, Vendor and Version (kiosk identity, tax and pricing) and fields the kiosk needs (ids, names, product lists) are refused.",
+            "Only for troubleshooting a field the kiosk mishandles (e.g. a stale value Redbox left in every title). Count first and check the sample.",
+            `profile.data. ${BACKUP}`,
+          )}
           run={(d) => api.maintProfile("removeField", table, field, d)}
           onApplied={onDataChanged}
         >
@@ -148,11 +189,18 @@ export default function Maintenance({ tables, onDataChanged }: { tables: string[
         <div className="maint">
           <div className="toolbar flat">
             <strong>Integrity check</strong>
+            <HelpTip
+              text={help(
+                "Checks that every profile.data page re-encodes identically, every table reads completely, every title passes the kiosk's parse rules, and inventory.data is in barcode order. Also lists duplicate and orphaned barcodes.",
+                "Before copying the files to the kiosk, after a crash or power loss, or whenever something looks wrong.",
+                "Nothing (read-only).",
+              )}
+            />
             <button onClick={runCheck} disabled={checking}>
               {checking ? "Checking..." : "Run"}
             </button>
           </div>
-          <p className="muted">Read-only: every profile.data page re-encodes identically, every table reads completely, every title passes the kiosk's parse rules, inventory.data is in order.</p>
+          <p className="muted">Read-only check of both files.</p>
           {checkErr && <p className="error">{checkErr}</p>}
           {check && (
             <>
