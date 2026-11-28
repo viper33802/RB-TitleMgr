@@ -132,7 +132,7 @@ export default function NewTitleForm({
         apply(await api.igdbGame(h.id, h.productTypeId ?? 0));
         if (h.productTypeId == null) {
           setTypeId(null);
-          setNotes((n) => [`IGDB: ${h.platform}. This profile.data has no ${h.platform} product type; choose a platform.`, ...n]);
+          setNotes((n) => [`IGDB platform: ${h.platform}. No matching product type in this profile.data; choose a platform.`, ...n]);
         }
       }
       setHits(null);
@@ -218,8 +218,8 @@ export default function NewTitleForm({
         <>
           <p className="muted note">Pick the match to fill the form, or <a href="#" className="link" onClick={(e) => (e.preventDefault(), setHits(null))}>fill it in by hand</a>.</p>
           <ul className="hits big">
-            {hits.slice(0, 40).map((h) => (
-              <li key={`${h.id}-${h.platform}`} onClick={() => pick(h)}>
+            {hits.map((h) => (
+              <li key={`${h.id}-${h.platform}`} onClick={() => pick(h)} className={family === 2 && h.productTypeId == null ? "muted" : ""}>
                 <span>{h.title}</span>
                 <span className="muted">
                   {h.year}

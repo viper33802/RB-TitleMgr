@@ -28,9 +28,10 @@ const IGDB_COVER: &str = "https://images.igdb.com/igdb/image/upload/t_cover_big"
 
 /// IGDB platform ids -> ProductType names in profile.data (legacy PlatformLookup, plus PS5 and
 /// Xbox Series X|S, which the kiosk shows as DVD; the form warns about those).
+/// PlayStation VR (165) maps to PS4: PS VR games ship on PS4 discs (#16).
 const PLATFORMS: [(&str, &[i64]); 13] = [
     ("Wii U", &[41]),
-    ("PS4", &[48]),
+    ("PS4", &[48, 165]),
     ("PS5", &[167]),
     ("Xbox One", &[49]),
     ("Xbox Series X/S", &[169]),
@@ -243,13 +244,23 @@ fn type_id_by_name(lk: &Lookups, name: &str) -> Option<i64> {
     lk.types.iter().find(|t| t.family == catalog::GAMES && t.name.eq_ignore_ascii_case(name)).map(|t| t.id)
 }
 
-/// IGDB search -> one row per (game, platform the kiosk data knows).
+/// IGDB search -> one row per (game, platform the kiosk data knows). A game on none of those
+/// platforms (e.g. Doom VFR on SteamVR / WMR) still gets one row, with no product type and its
+/// IGDB platform names, so it can be picked and the platform chosen by hand (#16).
+/// `platforms` may be plain ids or `{id, name}` objects (`fields platforms.name`).
 pub fn map_igdb_search(v: &J, lk: &Lookups) -> Vec<SearchHit> {
     let mut out = Vec::new();
     for g in v.as_array().into_iter().flatten() {
         let first = g.get("first_release_date").and_then(J::as_i64).map(unix_date).unwrap_or_default();
+        let platforms: Vec<(i64, String)> = g
+            .get("platforms")
+            .and_then(J::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|p| p.as_i64().map(|id| (id, String::new())).or_else(|| Some((p.get("id")?.as_i64()?, s(p, "name")))))
+            .collect();
         let mut seen = Vec::new();
-        for pid in g.get("platforms").and_then(J::as_array).into_iter().flatten().filter_map(J::as_i64) {
+        for &(pid, _) in &platforms {
             let Some(pname) = platform_name(pid) else { continue };
             if seen.contains(&pname) {
                 continue;
@@ -261,6 +272,16 @@ pub fn map_igdb_search(v: &J, lk: &Lookups) -> Vec<SearchHit> {
                 year: year(&first),
                 product_type_id: type_id_by_name(lk, pname),
                 platform: pname.to_string(),
+            });
+        }
+        if seen.is_empty() {
+            let names: Vec<&str> = platforms.iter().map(|(_, n)| n.as_str()).filter(|n| !n.is_empty()).collect();
+            out.push(SearchHit {
+                id: g.get("id").and_then(J::as_i64).unwrap_or(0),
+                title: s(g, "name"),
+                year: year(&first),
+                product_type_id: None,
+                platform: if names.is_empty() { "no kiosk platform".into() } else { format!("{} (not a kiosk platform)", names.join(", ")) },
             });
         }
     }
@@ -491,7 +512,7 @@ pub async fn igdb_search(app: AppHandle, state: State<'_, Shared>, tok: State<'_
     if q.is_empty() {
         return Err("enter a title to search".into());
     }
-    let v = igdb_post(&app, &tok, "games", &format!("search \"{}\"; fields name, platforms, first_release_date; limit 100;", quote(q))).await?;
+    let v = igdb_post(&app, &tok, "games", &format!("search \"{}\"; fields name, platforms.name, first_release_date; limit 500;", quote(q))).await?;
     Ok(map_igdb_search(&v, &lookups(&state)?))
 }
 
@@ -597,6 +618,14 @@ mod tests {
         let hits = map_igdb_search(&search, &lk());
         assert_eq!(hits.iter().map(|h| (h.platform.as_str(), h.product_type_id)).collect::<Vec<_>>(), [("Nintendo Switch", Some(18)), ("PS4", Some(11)), ("PS5", Some(20))]);
         assert_eq!(hits[0].year, "2023");
+        // #16: PS VR -> PS4; a game on no kiosk platform still gets one row with its IGDB names
+        let vfr = serde_json::json!([{"id": 9, "name": "Doom VFR", "platforms": [
+            {"id": 161, "name": "Windows Mixed Reality"}, {"id": 165, "name": "PlayStation VR"}, {"id": 163, "name": "SteamVR"}]}]);
+        let h = map_igdb_search(&vfr, &lk());
+        assert_eq!(h.iter().map(|h| (h.platform.as_str(), h.product_type_id)).collect::<Vec<_>>(), [("PS4", Some(11))]);
+        let steam = serde_json::json!([{"id": 9, "name": "X", "platforms": [{"id": 163, "name": "SteamVR"}]}]);
+        let h = map_igdb_search(&steam, &lk());
+        assert_eq!((h[0].platform.as_str(), h[0].product_type_id), ("SteamVR (not a kiosk platform)", None));
         let g = serde_json::json!({
             "name": "Game", "summary": "Fun.", "first_release_date": 1_600_000_000,
             "genres": [{"name": "Platform"}, {"name": "Shooter"}, {"name": "Strategy"}],
