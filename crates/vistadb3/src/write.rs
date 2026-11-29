@@ -351,6 +351,7 @@ impl<'a> WriteTx<'a> {
             (ColumnType::TinyInt, Value::Int(i)) => Stored::U8(*i as u8),
             (ColumnType::Bit, Value::Bool(b)) => Stored::U8(u8::from(*b)),
             (ColumnType::SmallInt, Value::Int(i)) => Stored::I16(*i as i16),
+            (ColumnType::DateTime, Value::DateTime(t)) => Stored::Ticks(crate::check_ticks(*t)?),
             (ColumnType::Char | ColumnType::VarChar | ColumnType::NChar | ColumnType::NVarChar, Value::Text(s)) => {
                 if col.max_len > 0 && s.encode_utf16().count() > col.max_len as usize {
                     return Err(Error::Corrupt("text longer than column max length"));

@@ -43,6 +43,7 @@ Entries in a node must be decoded sequentially from the first.
 | Int (`im`) | first: raw i32. Later: `n = (b0 & 7) + 1`; if n > 4: prefix byte + raw i32 delta; else read n bytes LE, `>> 4`, complement if `b0 & 8`; value = prev + delta |
 | BigInt (`km`) | first: raw i64. Later: `n = (b0 & 0xF) + 1`; if n > 8: prefix byte + raw i64 delta; else n bytes LE, `>> 5`, complement if `b0 & 0x10`; value = prev + delta |
 | TinyInt (`k0`), Bit (`ky`) | 1 raw byte |
+| DateTime (`kE`, VistaDBType 19) | 8 raw bytes: `DateTime.Ticks` little-endian (no delta against the previous entry); decoded with `new DateTime(ticks)` (kind unspecified) |
 | SmallInt (`kJ`) | 2 raw bytes |
 | Char/VarChar/NChar/NVarChar (`ke` family) | first (or maxLen <= 2): `u16 byteLen` + bytes. Later: `u16 (byteLen+2)` + `u16 sharedPrefixChars` + suffix. VarChar/Char use the column code page; NChar/NVarChar UTF-16LE |
 | VarBinary (`k5`) | `u16 (len + inheritedSize)` + bytes (inheritedSize 0 for plain VarBinary) |

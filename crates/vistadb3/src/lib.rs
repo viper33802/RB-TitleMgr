@@ -65,6 +65,8 @@ pub enum ColumnType {
     Bit,
     Image,
     VarBinary,
+    /// VistaDBType 19: .NET `DateTime`, stored as 8 raw little-endian bytes of `Ticks`.
+    DateTime,
     Other(u8),
 }
 
@@ -83,6 +85,7 @@ impl ColumnType {
             11 => Self::BigInt,
             17 => Self::Bit,
             20 => Self::Image,
+            19 => Self::DateTime,
             21 => Self::VarBinary,
             o => Self::Other(o),
         }
@@ -141,12 +144,45 @@ pub enum Value {
     Bool(bool),
     Text(String),
     Bytes(Vec<u8>),
+    /// A `DateTime` column: .NET ticks (100 ns units since 0001-01-01 00:00:00, kind unspecified).
+    DateTime(i64),
 }
 
 impl Value {
     pub fn as_str(&self) -> Option<&str> {
         if let Value::Text(s) = self { Some(s) } else { None }
     }
+
+    /// Ticks of a `DateTime` value.
+    pub fn as_datetime_ticks(&self) -> Option<i64> {
+        if let Value::DateTime(t) = self { Some(*t) } else { None }
+    }
+}
+
+/// Largest valid .NET `DateTime` tick count (`DateTime.MaxValue.Ticks`, 9999-12-31 23:59:59.9999999).
+pub const MAX_DATETIME_TICKS: i64 = 3_155_378_975_999_999_999;
+
+/// Checks a tick count the way `new DateTime(long)` does (0..=MaxValue.Ticks).
+pub(crate) fn check_ticks(t: i64) -> Result<i64> {
+    if (0..=MAX_DATETIME_TICKS).contains(&t) { Ok(t) } else { Err(Error::Corrupt("DateTime ticks out of range")) }
+}
+
+/// Formats ticks as `YYYY-MM-DD HH:MM:SS.fffffff` (proleptic Gregorian, as .NET).
+pub fn format_datetime_ticks(ticks: i64) -> String {
+    let days = ticks.div_euclid(864_000_000_000);
+    let rem = ticks.rem_euclid(864_000_000_000);
+    // Days since 0001-01-01 -> civil date (algorithm from H. Hinnant, shifted to 0000-03-01 epoch).
+    let z = days + 306; // 0001-01-01 is day 306 after 0000-03-01
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    let secs = rem / 10_000_000;
+    format!("{y:04}-{m:02}-{d:02} {:02}:{:02}:{:02}.{:07}", secs / 3600, secs / 60 % 60, secs % 60, rem % 10_000_000)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -419,6 +455,11 @@ impl Database {
                         ColumnType::Image => Value::Bytes(raw),
                         _ => Value::Text(s.enc.decode(&raw)),
                     }
+                }
+                ColumnType::DateTime => {
+                    let t = codec::u64_at(b, o)? as i64;
+                    o += 8;
+                    Value::DateTime(check_ticks(t)?)
                 }
                 ColumnType::Other(c) => return Err(Error::UnsupportedType(c)),
             };

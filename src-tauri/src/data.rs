@@ -208,6 +208,7 @@ fn value_display(v: &Value) -> String {
         Value::Bool(b) => b.to_string(),
         Value::Text(s) => s.clone(),
         Value::Bytes(b) => format!("<{} bytes>", b.len()),
+        Value::DateTime(t) => vistadb3::format_datetime_ticks(*t),
     }
 }
 

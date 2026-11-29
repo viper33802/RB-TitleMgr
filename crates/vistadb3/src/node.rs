@@ -121,6 +121,8 @@ pub(crate) enum Stored {
     BigInt(i64),
     U8(u8),
     I16(i16),
+    /// DateTime ticks, 8 raw bytes.
+    Ticks(i64),
     Str(String),
     Bin(Vec<u8>),
     Ext(Ext),
@@ -198,6 +200,10 @@ pub(crate) fn decode_stored(b: &[u8], e: &Entry<'_>, specs: &[ColSpec], prev: Op
                     o = p + 14 + usize::from(image);
                     Stored::Ext(ext)
                 }
+                ColumnType::DateTime => {
+                    o += 8;
+                    Stored::Ticks(crate::codec::u64_at(b, o - 8)? as i64)
+                }
                 ColumnType::Other(c) => return Err(Error::UnsupportedType(c)),
             };
             cols.push(v);
@@ -231,6 +237,7 @@ pub(crate) fn encode_entry(out: &mut Vec<u8>, e: &EntryData, prev: Option<&Entry
             Stored::BigInt(x) => write_bigint(out, *x, pv.map(|p| if let Stored::BigInt(y) = p { *y } else { 0 })),
             Stored::U8(x) => out.push(*x),
             Stored::I16(x) => out.extend_from_slice(&x.to_le_bytes()),
+            Stored::Ticks(x) => out.extend_from_slice(&x.to_le_bytes()),
             Stored::Str(x) => write_string(out, x, pv.and_then(|p| if let Stored::Str(y) = p { Some(y.as_str()) } else { None }), s.enc, s.max_len),
             Stored::Bin(x) => {
                 out.extend_from_slice(&(x.len() as u16).to_le_bytes());

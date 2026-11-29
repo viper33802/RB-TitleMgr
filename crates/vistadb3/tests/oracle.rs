@@ -11,6 +11,7 @@ fn to_json(v: &Value) -> J {
         Value::Bool(b) => J::from(*b),
         Value::Text(s) => J::from(s.as_str()),
         Value::Bytes(b) => J::from(base64::engine::general_purpose::STANDARD.encode(b)),
+        Value::DateTime(t) => J::from(vistadb3::format_datetime_ticks(*t)),
     }
 }
 
