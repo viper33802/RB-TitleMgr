@@ -78,10 +78,10 @@ export default function Carousel({ groups, onDataChanged }: { groups: GroupRow[]
         <div className="toolbar">
           <strong>Carousel</strong>
           <HelpTip
-            text={`Order: Hit Movies first, then Top 20; within each, newest sort date, then box office. The kiosk shows only titles in stock in the machine: their barcodes must be written to inventory.data (Finish in Add discs) and the discs scanned in. If fewer than ${view.minItems} qualify, it hides the carousel. Changes here are saved to profile.data right away; Add and Move to front set the sort date to now.`}
+            text={`Order: Hit Movies first, then Top 20; within each, newest sort date, then box office. The kiosk shows only titles it has discs for: their barcodes must be saved (Finish in Add discs), both files copied to the kiosk, and the discs scanned in. If fewer than ${view.minItems} qualify, it hides the carousel. Changes here are saved to profile.data right away; Add and Move to front set the sort date to now.`}
           />
           <span className="muted">
-            {view.flagged.length} flagged, {eligible} can show. The kiosk shows the first {view.maxItems} that are in stock, in this order.
+            {view.flagged.length} in the carousel, {eligible} can show. The kiosk shows the first {view.maxItems} it has discs for, in this order.
           </span>
           <div className="combo add-combo">
             <input placeholder="Add a movie..." value={addQuery} onChange={(e) => setAddQuery(e.target.value)} disabled={busy} />
@@ -99,7 +99,7 @@ export default function Carousel({ groups, onDataChanged }: { groups: GroupRow[]
         </div>
         <div className="form-body">
           {msg && <p className="muted note">{msg}</p>}
-          {eligible < view.minItems && <p className="warn note">Only {eligible} flagged titles can show, fewer than {view.minItems}. The kiosk tops up from New Releases (below) or hides the carousel.</p>}
+          {eligible < view.minItems && <p className="warn note">Only {eligible} carousel titles can show, fewer than {view.minItems}. The kiosk tops up from New Releases (below) or hides the carousel.</p>}
           <table className="carousel-table">
             <thead>
               <tr>
@@ -153,7 +153,7 @@ export default function Carousel({ groups, onDataChanged }: { groups: GroupRow[]
           {view.fill.length > 0 && (
             <>
               <h4>Used to fill empty places (New Releases)</h4>
-              <p className="muted note">Used only when fewer than {view.maxItems} flagged titles are in stock, in this order.</p>
+              <p className="muted note">Used only when the kiosk has discs for fewer than {view.maxItems} of the titles above, in this order.</p>
               <table className="carousel-table">
                 <tbody>
                   {view.fill.map((g) => (
