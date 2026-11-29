@@ -58,7 +58,7 @@ impl MaintResult {
         let message = if count == 0 {
             format!("Nothing to change: no {noun} need this.")
         } else {
-            format!("Would change {} {noun}: {change}. Nothing has been changed yet; Apply writes it.", thousands(count))
+            format!("Would change {} {noun}: {change}. Nothing has been changed yet; click Apply to make the change.", thousands(count))
         };
         MaintResult { applied: false, count, sample, change: change.into(), noun: noun.into(), message }
     }
@@ -124,7 +124,7 @@ pub fn maint_inventory(
     // dry run: count on the open file
     let (count, sample) = {
         let st = state.read().map_err(err)?;
-        let a = st.inventory().ok_or("inventory.data is not open")?;
+        let a = st.inventory().ok_or("inventory.data is not open (Settings > Data files > Save & open)")?;
         let mut n = 0u64;
         let mut sample = Vec::new();
         for i in 0..a.len() {
@@ -145,10 +145,10 @@ pub fn maint_inventory(
     let path = settings::load(&app).inventory_path;
     check_writable(&path, "inventory.data")?;
     if pending_barcodes(&app, &sessions)? > 0 {
-        return Err("barcode changes are pending in Add discs; Finish or discard them first".into());
+        return Err("Add discs has barcodes that are not saved yet; click Finish there (or discard them) first".into());
     }
     if state.read().map_err(err)?.inv_fp != fingerprint(&path) {
-        return Err("inventory.data was changed outside the app since it was opened; re-open it in Settings first".into());
+        return Err("inventory.data was changed by another program (or replaced) since the app opened it; open it again first (Settings > Data files > Save & open)".into());
     }
     ensure_session_backup(&app, &backups, &state)?;
     let changed = std::cell::Cell::new(0u64);
@@ -173,7 +173,7 @@ fn sort_inventory(app: &AppHandle, backups: &Backups, state: &Shared, sessions: 
     const WHAT: &str = "moved back into barcode order";
     let (count, sample) = {
         let st = state.read().map_err(err)?;
-        st.inventory().ok_or("inventory.data is not open")?.count_out_of_order()
+        st.inventory().ok_or("inventory.data is not open (Settings > Data files > Save & open)")?.count_out_of_order()
     };
     if dry_run || count == 0 {
         let mut r = MaintResult::preview(count, sample, "records", WHAT);
@@ -185,7 +185,7 @@ fn sort_inventory(app: &AppHandle, backups: &Backups, state: &Shared, sessions: 
     let path = settings::load(app).inventory_path;
     check_writable(&path, "inventory.data")?;
     if state.read().map_err(err)?.inv_fp != fingerprint(&path) {
-        return Err("inventory.data was changed outside the app since it was opened; re-open it in Settings first".into());
+        return Err("inventory.data was changed by another program (or replaced) since the app opened it; open it again first (Settings > Data files > Save & open)".into());
     }
     ensure_session_backup(app, backups, state)?;
     replace_inventory(state, &path, |src, tmp| plc_archive::sort_rewrite(src, tmp).map(|_| 0).map_err(err), |_| Ok(()))?;
@@ -213,7 +213,7 @@ pub fn maint_profile(
 ) -> Res<MaintResult> {
     let plan = {
         let st = state.read().map_err(err)?;
-        let db = st.db.as_ref().ok_or("profile.data is not open")?;
+        let db = st.db.as_ref().ok_or("profile.data is not open (Settings > Data files > Save & open)")?;
         plan_profile(db, &action, &table, field.trim())?
     };
     let count = plan.ops.len() as u64;
@@ -234,7 +234,7 @@ fn table_noun_titles(action: &str, table: &str) -> bool {
 
 fn plan_profile(db: &vistadb3::Database, action: &str, table: &str, field: &str) -> Res<Plan> {
     let (tbl, summary): (&'static str, String) = match action {
-        "clearCarousel" => ("ProductCatalog", "genres Hit Movies (1020) / Top 20 (1093) removed, sort date set back to the release date".into()),
+        "clearCarousel" => ("ProductCatalog", "taken out of the carousel (genres Hit Movies / Top 20 removed, sort date back to the release date)".into()),
         "clearDoNotRent" => ("ProductCatalog", "do-not-rent date removed".into()),
         "removeField" => {
             let t = db.tables().iter().find(|t| t.name.eq_ignore_ascii_case(table)).ok_or_else(|| format!("no table {table}"))?;
@@ -322,7 +322,7 @@ pub fn maint_check(state: State<Shared>) -> Res<CheckReport> {
                 rep.profile_nodes = r.0;
                 rep.profile_mismatches = r.1.len();
                 if !r.1.is_empty() {
-                    rep.problems.push(format!("profile.data: {} index/data pages do not re-encode identically", r.1.len()));
+                    rep.problems.push(format!("profile.data looks damaged: {} page(s) do not read back identically; do not copy it to the kiosk, restore a backup", r.1.len()));
                 }
             }
             Err(e) => rep.problems.push(format!("profile.data: {e}")),
@@ -337,7 +337,7 @@ pub fn maint_check(state: State<Shared>) -> Res<CheckReport> {
                 }
             }
             if bad > 0 || rows != t.row_count {
-                rep.problems.push(format!("{}: {rows} rows read, {bad} unreadable, header says {}", t.name, t.row_count));
+                rep.problems.push(format!("profile.data table {} looks damaged: {rows} rows read, {bad} unreadable, header says {}", t.name, t.row_count));
             }
             rep.profile_tables.push(format!("{} ({rows})", t.name));
         }
@@ -349,7 +349,7 @@ pub fn maint_check(state: State<Shared>) -> Res<CheckReport> {
             }
         }
     } else {
-        rep.problems.push("profile.data is not open".into());
+        rep.problems.push("profile.data is not open (Settings > Data files > Save & open)".into());
     }
     if let Some(a) = st.inventory() {
         rep.inventory_records = a.len();
@@ -373,7 +373,7 @@ pub fn maint_check(state: State<Shared>) -> Res<CheckReport> {
             rep.orphan_titles = orphans;
         }
     } else {
-        rep.problems.push("inventory.data is not open".into());
+        rep.problems.push("inventory.data is not open (Settings > Data files > Save & open)".into());
     }
     Ok(rep)
 }

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, type InvFind, type InvRow, type Label, type LabelSettings, type Settings, type TitleRow } from "../api";
 import type { LabelRequest } from "../App";
+import HelpTip from "../components/HelpTip";
 import LabelPreview from "../components/LabelPreview";
 import LayoutEditor from "../components/LayoutEditor";
 import SheetPicker from "../components/SheetPicker";
@@ -150,12 +151,12 @@ export default function Labels({
   const barcodeOk = /^\d{1,10}$/.test(barcode.trim());
   const invNote = (() => {
     if (!barcodeOk) return barcode ? "1-10 digits" : "";
-    if (!inventoryOpen) return "inventory.data not open";
+    if (!inventoryOpen) return "inventory.data is not open (Settings)";
     if (!inv) return "";
-    if (!inv.found) return "not in inventory.data yet (new barcode)";
+    if (!inv.found) return "new barcode (not in inventory.data)";
     return inv.found.titleId === title?.productId
-      ? `already in inventory for this title (${inv.found.status})`
-      : `IN USE by title ${inv.found.titleId} (${inv.found.status})`;
+      ? `this title's barcode (${inv.found.status})`
+      : `IN USE by title ${inv.found.titleId} (${inv.found.status}); to give this disc to another title, use Add discs`;
   })();
   const inUseElsewhere = !!inv?.found && inv.found.titleId !== title?.productId;
   const productTypes = useMemo(() => Array.from(new Set(titles.map((t) => t.productType).filter(Boolean))), [titles]);
@@ -165,13 +166,13 @@ export default function Labels({
   return (
     <div className="labels">
       <div className="pane labels-form">
-        <div className="toolbar"><strong>New label</strong></div>
+        <div className="toolbar"><strong>New label</strong><HelpTip text="Puts a label on the sheet, e.g. to reprint a lost label. It does not save any barcode into inventory.data: to give a disc a barcode, use Add discs." /></div>
         <div className="form-body">
           <label className="row">
             <span>Title</span>
             <div className="combo">
               <input
-                placeholder={profileOpen ? "Search title or ID..." : "open profile.data in Settings"}
+                placeholder={profileOpen ? "Search title or ID..." : "open the kiosk files in Settings first"}
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 disabled={!profileOpen}
@@ -300,8 +301,8 @@ export default function Labels({
           {showLayout && (
             <>
               <button className="primary" onClick={saveLayout}>Save</button>
-              <button onClick={async () => setDraft(await api.labelDefaults())}>Reset to script defaults</button>
-              <button onClick={() => setDraft(settings?.labels ?? null)}>Revert</button>
+              <button onClick={async () => setDraft(await api.labelDefaults())} title="Back to the original layout (the old label script's)">Reset to defaults</button>
+              <button onClick={() => setDraft(settings?.labels ?? null)} title="Undo the changes since the last Save">Revert</button>
             </>
           )}
         </div>

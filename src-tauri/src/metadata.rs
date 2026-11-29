@@ -361,7 +361,7 @@ async fn tmdb_get(app: &AppHandle, path: &str) -> Res<J> {
     let token = settings::load(app).tmdb_token;
     let token = token.trim();
     if token.is_empty() {
-        return Err("set the TMDB bearer token in Settings".into());
+        return Err("add the TMDB key in Settings > Movie and game lookups".into());
     }
     let url = format!("{}{path}", base("RBTM_TMDB_URL", TMDB));
     let c = client()?;
@@ -383,7 +383,7 @@ async fn igdb_post(app: &AppHandle, tok: &IgdbToken, endpoint: &str, body: &str)
     let set = settings::load(app);
     let (id, secret) = (set.igdb_client_id.trim().to_string(), set.igdb_client_secret.trim().to_string());
     if id.is_empty() || secret.is_empty() {
-        return Err("set the IGDB client ID and secret in Settings".into());
+        return Err("add the IGDB client ID and secret in Settings > Movie and game lookups".into());
     }
     let c = client()?;
     let cached = tok.0.lock().map_err(err)?.as_ref().filter(|(cid, _, exp)| *cid == id && *exp > std::time::Instant::now()).map(|(_, t, _)| t.clone());
@@ -427,7 +427,7 @@ async fn download(app: &AppHandle, url: &str, name: &str) -> Res<String> {
 
 fn lookups(state: &Shared) -> Res<Lookups> {
     let st = state.read().map_err(err)?;
-    Ok(catalog::lookups(st.db.as_ref().ok_or("profile.data is not open")?))
+    Ok(catalog::lookups(st.db.as_ref().ok_or("profile.data is not open (Settings > Data files > Save & open)")?))
 }
 
 fn quote(q: &str) -> String {

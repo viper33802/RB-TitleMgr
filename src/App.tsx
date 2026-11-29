@@ -66,10 +66,10 @@ export default function App() {
         </nav>
         <span className="readonly">
           {!session?.active
-            ? "no pending changes"
+            ? "all changes saved"
             : session.newBarcodes + session.reusedBarcodes > 0
-              ? `${session.newBarcodes + session.reusedBarcodes} barcode change(s) pending - Finish in Add discs`
-              : "session open, no barcode changes pending"}
+              ? `${session.newBarcodes + session.reusedBarcodes} barcode(s) not saved yet - click Finish in Add discs`
+              : "all changes saved"}
         </span>
         <ThemeToggle />
       </header>

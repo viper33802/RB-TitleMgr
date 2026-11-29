@@ -152,7 +152,7 @@ export default function LayoutEditor({
         </tbody>
       </table>
 
-      <h4>Product type → format</h4>
+      <h4>Label colour per format</h4>
       <div className="grid2">
         {types.map((t) => (
           <label key={t}>

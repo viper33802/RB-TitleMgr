@@ -112,7 +112,7 @@ pub fn title_code(title: String) -> String {
 #[tauri::command(async)]
 pub fn next_free_barcode(app: AppHandle, state: State<Shared>, sessions: State<Sessions>, start: String) -> CmdResult<String> {
     let st = state.read().map_err(|e| e.to_string())?;
-    let inv = st.inventory().ok_or("inventory.data is not open")?;
+    let inv = st.inventory().ok_or("inventory.data is not open (Settings > Data files > Save & open)")?;
     if let Some(e) = st.unsorted_error() {
         return Err(e);
     }

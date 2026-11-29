@@ -26,7 +26,7 @@ export default function Tables({ enabled, tables }: { enabled: boolean; tables: 
     [data],
   );
 
-  if (!enabled) return <p className="hint">Open profile.data in Settings.</p>;
+  if (!enabled) return <p className="hint">Open the kiosk files first: Settings → Data files, then Save &amp; open.</p>;
 
   return (
     <div className="pane grow">

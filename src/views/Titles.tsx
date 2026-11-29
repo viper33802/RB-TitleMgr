@@ -60,7 +60,7 @@ export default function Titles({
     return groups.filter((r) => (family === "Movies" ? r.family !== 2 : r.family === 2));
   }, [groups, family]);
 
-  if (!enabled) return <p className="hint">Open profile.data in Settings.</p>;
+  if (!enabled) return <p className="hint">Open the kiosk files first: Settings → Data files, then Save & open.</p>;
 
   return (
     <div className="titles-view">
@@ -157,8 +157,8 @@ function GroupPanel({
 
   const carousel = async (add: boolean) => {
     const text = add
-      ? "Add this title (every format) to the kiosk carousel? Sets genre Hit Movies (1020) and the sort date to today, which puts it first."
-      : "Remove this title from the carousel? Removes genres 1020 / 1093 and restores the sort date to the release date.";
+      ? "Add this title (every format) to the kiosk carousel? It goes to the front of the carousel."
+      : "Take this title (every format) out of the kiosk carousel?";
     if (!(await ask(text, { title: "Carousel", okLabel: add ? "Add" : "Remove", cancelLabel: "Cancel" }))) return;
     try {
       await api.titleCarousel(group.productId, add);
@@ -223,7 +223,7 @@ function GroupPanel({
                 <button className={preview?.whole ? "on" : ""} onClick={() => loadPreview(true)}>
                   the whole title ({group.formats.length} formats)
                 </button>
-                <HelpTip text="Removes the catalog entries from profile.data. Both files are backed up before the first change of each app session (if Backups are on in Settings). inventory.data is not changed: barcodes for removed titles stay but no longer rent, and their ids are never given to a new title." />
+                <HelpTip text="Removes the title(s) from profile.data. inventory.data is not changed: the discs' barcodes stay, but those discs no longer rent, and the removed title numbers are never given to a new title. With Backups on (Settings), both files were backed up before your first change since starting the app." />
               </p>
             )}
             {preview && (
@@ -239,7 +239,7 @@ function GroupPanel({
                   </p>
                 )}
                 {preview.p.pending > 0 ? (
-                  <p className="error">{preview.p.pending} barcode(s) queued in Add discs are for this title. Remove those labels or Finish first.</p>
+                  <p className="error">{preview.p.pending} disc(s) of this title got a barcode in Add discs that isn't saved yet. Remove those labels in Add discs, or click Finish there first.</p>
                 ) : (
                   <button className="primary" onClick={remove} disabled={busy}>
                     {busy ? "Removing..." : "Remove"}
@@ -276,7 +276,7 @@ function GroupPanel({
                     </>
                   )}
                 </p>
-                {group.carouselMismatch && <p className="warn">A carousel genre is set on another format but not on the {fmtName(group)}; the kiosk ignores it.</p>}
+                {group.carouselMismatch && <p className="warn">This title is marked for the carousel on another format, but not on the {fmtName(group)}, which is the one the kiosk checks, so it won't show. Remove it from the carousel and add it again to fix this.</p>}
                 {group.carousel && group.carouselBlockers.length > 0 && <p className="warn">Not shown on the carousel: {group.carouselBlockers.join(", ")}.</p>}
                 {msg && <p className="muted">{msg}</p>}
               </div>

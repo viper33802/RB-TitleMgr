@@ -140,7 +140,7 @@ pub fn open_from_settings(st: &mut AppState, s: &Settings) {
     if !s.profile_path.is_empty() {
         // roll back a change that was interrupted by a crash or power loss
         match vistadb3::recover(&s.profile_path) {
-            Ok(true) => st.errors.push("profile.data: an interrupted change was rolled back".into()),
+            Ok(true) => st.errors.push("profile.data: a change was interrupted (crash or power loss) and has been undone; the file is as it was before that change".into()),
             Ok(false) => {}
             Err(e) => st.errors.push(format!("profile.data recovery: {e}")),
         }
@@ -215,7 +215,7 @@ fn value_display(v: &Value) -> String {
 #[tauri::command(async)]
 pub fn table_rows(state: State<Shared>, name: String) -> CmdResult<TableRows> {
     let st = state.read().map_err(err)?;
-    let db = st.db.as_ref().ok_or("profile.data is not open")?;
+    let db = st.db.as_ref().ok_or("profile.data is not open (Settings > Data files > Save & open)")?;
     let t = db.table(&name).ok_or_else(|| format!("no table {name}"))?;
     let mut columns: Vec<String> = t.columns.iter().map(|c| c.name.clone()).collect();
     let value_idx = t.columns.iter().position(|c| c.name == "Value" && c.ty == vistadb3::ColumnType::NText);
@@ -299,7 +299,7 @@ fn short_date(s: &str) -> String {
 #[tauri::command(async)]
 pub fn titles(state: State<Shared>) -> CmdResult<Vec<TitleRow>> {
     let st = state.read().map_err(err)?;
-    let db = st.db.as_ref().ok_or("profile.data is not open")?;
+    let db = st.db.as_ref().ok_or("profile.data is not open (Settings > Data files > Save & open)")?;
     let types = lookup(db, "ProductType", "product_type_name");
     let type_family: HashMap<i64, i64> = records(db, "ProductType")
         .into_iter()
@@ -356,7 +356,7 @@ pub struct TitleDetail {
 #[tauri::command(async)]
 pub fn title_detail(state: State<Shared>, product_id: String) -> CmdResult<Option<TitleDetail>> {
     let st = state.read().map_err(err)?;
-    let db = st.db.as_ref().ok_or("profile.data is not open")?;
+    let db = st.db.as_ref().ok_or("profile.data is not open (Settings > Data files > Save & open)")?;
     let t = db.table("ProductCatalog").ok_or("no ProductCatalog table")?;
     let Some(row) = db.find_by_key(t, &product_id).map_err(err)? else { return Ok(None) };
     let raw = row.values.get(1).and_then(Value::as_str).unwrap_or_default().to_string();
@@ -376,7 +376,7 @@ pub fn title_detail(state: State<Shared>, product_id: String) -> CmdResult<Optio
 #[tauri::command(async)]
 pub fn cache_image(state: State<Shared>, name: String) -> CmdResult<Option<String>> {
     let st = state.read().map_err(err)?;
-    let db = st.db.as_ref().ok_or("profile.data is not open")?;
+    let db = st.db.as_ref().ok_or("profile.data is not open (Settings > Data files > Save & open)")?;
     let Some(t) = db.table("Cache") else { return Ok(None) };
     let Some(row) = db.find_by_key(t, &name).map_err(err)? else { return Ok(None) };
     let data_idx = t.columns.iter().position(|c| c.name == "Data").ok_or("Cache has no Data column")?;
@@ -416,7 +416,7 @@ fn inv_row(st: &AppState, index: u64, i: plc_archive::Inventory) -> InvRow {
 #[tauri::command(async)]
 pub fn inventory_page(state: State<Shared>, start: u64, count: u64) -> CmdResult<Vec<InvRow>> {
     let st = state.read().map_err(err)?;
-    let a = st.inv.as_ref().ok_or("inventory.data is not open")?;
+    let a = st.inv.as_ref().ok_or("inventory.data is not open (Settings > Data files > Save & open)")?;
     Ok(a.range(start, count.min(5000)).into_iter().enumerate().map(|(i, r)| inv_row(&st, start + i as u64, r)).collect())
 }
 
@@ -431,7 +431,7 @@ pub struct InvFind {
 #[tauri::command(async)]
 pub fn inventory_find(state: State<Shared>, barcode: String) -> CmdResult<InvFind> {
     let st = state.read().map_err(err)?;
-    let a = st.inv.as_ref().ok_or("inventory.data is not open")?;
+    let a = st.inv.as_ref().ok_or("inventory.data is not open (Settings > Data files > Save & open)")?;
     Ok(match a.search(barcode.trim()) {
         Ok(i) => InvFind { found: a.get(i).map(|r| inv_row(&st, i, r)), position: i },
         Err(i) => InvFind { found: None, position: i },
@@ -441,7 +441,7 @@ pub fn inventory_find(state: State<Shared>, barcode: String) -> CmdResult<InvFin
 #[tauri::command(async)]
 pub fn inventory_by_title(state: State<Shared>, title_id: u32) -> CmdResult<Vec<InvRow>> {
     let st = state.read().map_err(err)?;
-    let a = st.inv.as_ref().ok_or("inventory.data is not open")?;
+    let a = st.inv.as_ref().ok_or("inventory.data is not open (Settings > Data files > Save & open)")?;
     Ok(a.find_by_title(title_id).into_iter().map(|(i, r)| inv_row(&st, i, r)).collect())
 }
 
@@ -459,7 +459,7 @@ pub struct InvSearch {
 #[tauri::command(async)]
 pub fn inventory_search(state: State<Shared>, mode: String, query: String, limit: usize) -> CmdResult<InvSearch> {
     let st = state.read().map_err(err)?;
-    let a = st.inv.as_ref().ok_or("inventory.data is not open")?;
+    let a = st.inv.as_ref().ok_or("inventory.data is not open (Settings > Data files > Save & open)")?;
     let q = query.trim();
     let limit = limit.clamp(1, 20_000);
     let (hits, total, titles) = match mode.as_str() {

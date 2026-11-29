@@ -47,7 +47,7 @@ export default function Carousel({ groups, onDataChanged }: { groups: GroupRow[]
 
   const front = (g: GroupRow) => run(() => api.carouselFront(g.productId), `${g.name} moved to the front.`);
   const remove = async (g: GroupRow) => {
-    if (!(await ask(`Remove ${g.name} from the carousel?\n\nRemoves genres Hit Movies / Top 20 from every format and restores the sort date to the release date.`, { title: "Carousel", okLabel: "Remove", cancelLabel: "Cancel" })))
+    if (!(await ask(`Take ${g.name} (every format) out of the kiosk carousel?`, { title: "Carousel", okLabel: "Remove", cancelLabel: "Cancel" })))
       return;
     run(() => api.titleCarousel(g.productId, false), `${g.name} removed.`);
   };
@@ -118,7 +118,7 @@ export default function Carousel({ groups, onDataChanged }: { groups: GroupRow[]
                 <Fragment key={g.key}>
                 {slot === view.maxItems + 1 && (
                   <tr className="divider">
-                    <td colSpan={8}>Standby: shown only when titles above are out of stock</td>
+                    <td colSpan={8}>Standby: shown only when titles above have no discs in the kiosk</td>
                   </tr>
                 )}
                 <tr className={!ok ? "dim" : slot! > view.maxItems ? "overflow" : ""}>
@@ -129,7 +129,7 @@ export default function Carousel({ groups, onDataChanged }: { groups: GroupRow[]
                   <td>
                     <strong>{g.name}</strong>
                     {!ok && <div className="warn">not shown: {g.carouselBlockers.join(", ")}</div>}
-                    {g.carouselMismatch && <div className="warn">carousel genre set on another format only; the kiosk ignores it</div>}
+                    {g.carouselMismatch && <div className="warn">marked for the carousel on another format only, so the kiosk skips it (remove and add it again to fix)</div>}
                   </td>
                   <td>
                     <FormatChips formats={g.formats} />
@@ -152,7 +152,7 @@ export default function Carousel({ groups, onDataChanged }: { groups: GroupRow[]
           </table>
           {view.fill.length > 0 && (
             <>
-              <h4>Fill from New Releases</h4>
+              <h4>Used to fill empty places (New Releases)</h4>
               <p className="muted note">Used only when fewer than {view.maxItems} flagged titles are in stock, in this order.</p>
               <table className="carousel-table">
                 <tbody>

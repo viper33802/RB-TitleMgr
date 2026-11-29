@@ -73,7 +73,7 @@ export default function Inventory({ enabled, total }: { enabled: boolean; total:
       }, 250);
   };
 
-  if (!enabled) return <p className="hint">Open inventory.data in Settings.</p>;
+  if (!enabled) return <p className="hint">Open the kiosk files first: Settings → Data files, then Save &amp; open.</p>;
 
   const mdef = MODES.find((m) => m.id === mode)!;
   return (

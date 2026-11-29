@@ -2,6 +2,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { useEffect, useState } from "react";
 import { api, type Settings, type Status } from "../api";
 import { AppearanceSettings } from "../appearance";
+import HelpTip from "../components/HelpTip";
 import BackupsPanel from "../components/BackupsPanel";
 
 const EMPTY = { profilePath: "", inventoryPath: "", exportFolder: "", tmdbToken: "", igdbClientId: "", igdbClientSecret: "" } as Settings;
@@ -53,7 +54,10 @@ export default function SettingsView({ onSaved }: { onSaved: (s: Status) => void
       {field("exportFolder", "Label export folder", pickFolder)}
       <h3>Backups</h3>
       <BackupsPanel onRestored={onSaved} />
-      <h3>Metadata services</h3>
+      <h3>
+        Movie and game lookups{" "}
+        <HelpTip text="Free access keys for looking up new titles: TMDB (movies, themoviedb.org) and IGDB (games, via dev.twitch.tv). Only needed to fill in new titles from the internet. Keep them private." />
+      </h3>
       {field("tmdbToken", "TMDB bearer token", undefined, true)}
       {field("igdbClientId", "IGDB client ID")}
       {field("igdbClientSecret", "IGDB client secret", undefined, true)}

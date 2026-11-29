@@ -36,17 +36,17 @@ pub(crate) fn apply_plan(app: &AppHandle, backups: &Backups, state: &Shared, ses
     {
         let st = state.read().map_err(|e| e.to_string())?;
         if st.db.is_none() {
-            return Err("profile.data is not open".into());
+            return Err("profile.data is not open (Settings > Data files > Save & open)".into());
         }
         if st.profile_fp != fingerprint(&path) {
-            return Err("profile.data was changed outside the app since it was opened. Re-open it in Settings (Save & open) first.".into());
+            return Err("profile.data was changed by another program (or replaced) since the app opened it; open it again first (Settings > Data files > Save & open)".into());
         }
     }
     ensure_session_backup(app, backups, state)?;
 
     let mut st = state.write().map_err(|e| e.to_string())?;
     let changes = {
-        let db = st.db.as_ref().ok_or("profile.data is not open")?;
+        let db = st.db.as_ref().ok_or("profile.data is not open (Settings > Data files > Save & open)")?;
         let mut tx = db.begin_write();
         for op in &plan.ops {
             match op {

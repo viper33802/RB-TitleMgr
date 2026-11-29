@@ -87,7 +87,7 @@ export default function NewTitleForm({
     try {
       const h = f === 1 ? await api.tmdbSearch(q.trim()) : await api.igdbSearch(q.trim());
       setHits(h);
-      if (!h.length) setLookupMsg(`No ${f === 1 ? "TMDB" : "IGDB"} results. Try other words or fill the form in by hand.`);
+      if (!h.length) setLookupMsg(`Nothing found on ${f === 1 ? "TMDB" : "IGDB"}. Try other words, or fill in the form by hand.`);
     } catch (e) {
       setLookupMsg(String(e));
     } finally {
@@ -132,7 +132,7 @@ export default function NewTitleForm({
         apply(await api.igdbGame(h.id, h.productTypeId ?? 0));
         if (h.productTypeId == null) {
           setTypeId(null);
-          setNotes((n) => [`IGDB platform: ${h.platform}. No matching product type in this profile.data; choose a platform.`, ...n]);
+          setNotes((n) => [`IGDB lists this game for ${h.platform}, which isn't one of the formats in your profile.data. Choose the platform of your disc.`, ...n]);
         }
       }
       setHits(null);
@@ -183,7 +183,7 @@ export default function NewTitleForm({
       if (dups.length) {
         const what = dups.slice(0, 5).map((d) => `${d.productId} ${d.label}`).join("\n");
         const hint = family === 1 ? "\n\nTo add a format to an existing movie, open that title in Add discs and click its format button (e.g. 'Blu-ray +') instead." : "";
-        if (!(await ask(`Already in profile.data:\n${what}${hint}\n\nCreate another title anyway?`, { title: "Possible duplicate", kind: "warning", okLabel: "Create anyway", cancelLabel: "Cancel" }))) return;
+        if (!(await ask(`These titles already exist:\n${what}${hint}\n\nCreate another title anyway?`, { title: "Possible duplicate", kind: "warning", okLabel: "Create anyway", cancelLabel: "Cancel" }))) return;
       }
       onCreated(await api.createTitle(spec, poster));
     } catch (e) {
@@ -207,7 +207,7 @@ export default function NewTitleForm({
       </div>
       <div className="row">
         <span>{source}</span>
-        <input value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === "Enter" && lookup()} placeholder="search to fill the form" />
+        <input value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === "Enter" && lookup()} placeholder="title to search for" />
         <button onClick={() => lookup()} disabled={!!looking || !query.trim()}>
           Search
         </button>
@@ -216,7 +216,7 @@ export default function NewTitleForm({
       {lookupMsg && <p className="warn note">{lookupMsg}</p>}
       {hits && hits.length > 0 && (
         <>
-          <p className="muted note">Pick the match to fill the form, or <a href="#" className="link" onClick={(e) => (e.preventDefault(), setHits(null))}>fill it in by hand</a>.</p>
+          <p className="muted note">Click the right match to fill in the form, or <a href="#" className="link" onClick={(e) => (e.preventDefault(), setHits(null))}>fill it in by hand</a>.</p>
           <ul className="hits big">
             {hits.map((h) => (
               <li key={`${h.id}-${h.platform}`} onClick={() => pick(h)}>
@@ -273,7 +273,7 @@ export default function NewTitleForm({
         <span>Genres</span>
         <div className="genre-grid">
           {familyGenres.map((g) => (
-            <label key={g.id} className={g.id === 1020 || g.id === 1093 ? "muted" : ""} title={g.id === 1020 || g.id === 1093 ? "carousel genre" : ""}>
+            <label key={g.id} className={g.id === 1020 || g.id === 1093 ? "muted" : ""} title={g.id === 1020 || g.id === 1093 ? "Puts the title in the kiosk carousel (easier from Titles > Carousel)" : ""}>
               <input
                 type="checkbox"
                 checked={genres.includes(g.id)}
@@ -292,11 +292,11 @@ export default function NewTitleForm({
           </label>
           <label className="row">
             <span>Starring</span>
-            <input value={starring} onChange={(e) => setStarring(e.target.value)} placeholder="comma separated, up to 3" />
+            <input value={starring} onChange={(e) => setStarring(e.target.value)} placeholder="names, separated by commas (up to 3)" />
           </label>
           <label className="row">
             <span>Directors</span>
-            <input value={directors} onChange={(e) => setDirectors(e.target.value)} placeholder="comma separated" />
+            <input value={directors} onChange={(e) => setDirectors(e.target.value)} placeholder="names, separated by commas" />
           </label>
           <label className="row">
             <span>Studio</span>
@@ -304,7 +304,7 @@ export default function NewTitleForm({
           </label>
           <label className="row">
             <span>Box office</span>
-            <input value={gross} onChange={(e) => setGross(e.target.value)} placeholder="millions" />
+            <input value={gross} onChange={(e) => setGross(e.target.value)} placeholder="in millions of dollars" />
             <label className="inline">
               <input type="checkbox" checked={cc} onChange={(e) => setCc(e.target.checked)} /> CC
             </label>

@@ -159,7 +159,7 @@ pub(crate) fn log(app: &AppHandle, sessions: &Sessions, text: &str) -> Res<()> {
 #[tauri::command(async)]
 pub fn catalog_lookups(state: State<Shared>) -> Res<Lookups> {
     let st = state.read().map_err(err)?;
-    Ok(catalog::lookups(st.db.as_ref().ok_or("profile.data is not open")?))
+    Ok(catalog::lookups(st.db.as_ref().ok_or("profile.data is not open (Settings > Data files > Save & open)")?))
 }
 
 #[derive(Serialize)]
@@ -182,7 +182,7 @@ pub struct TitleGroup {
 #[tauri::command(async)]
 pub fn title_group(state: State<Shared>, product_id: i64) -> Res<TitleGroup> {
     let st = state.read().map_err(err)?;
-    let db = st.db.as_ref().ok_or("profile.data is not open")?;
+    let db = st.db.as_ref().ok_or("profile.data is not open (Settings > Data files > Save & open)")?;
     let member = |id: i64| -> Res<Option<GroupMember>> {
         Ok(catalog::record(db, "ProductCatalog", &id.to_string())?.map(|r| GroupMember {
             product_id: id,
@@ -218,7 +218,7 @@ pub fn create_title(
     };
     let plan = {
         let st = state.read().map_err(err)?;
-        catalog::plan_new_title(st.db.as_ref().ok_or("profile.data is not open")?, &spec, poster.as_ref(), &st.inventory_title_ids())?
+        catalog::plan_new_title(st.db.as_ref().ok_or("profile.data is not open (Settings > Data files > Save & open)")?, &spec, poster.as_ref(), &st.inventory_title_ids())?
     };
     apply_plan(&app, &backups, &state, &sessions, &plan)?;
     Ok(plan.result)
@@ -237,7 +237,7 @@ pub struct RemovePreview {
 
 fn remove_check(app: &AppHandle, state: &Shared, sessions: &Sessions, product_id: i64, whole_group: bool) -> Res<(catalog::Plan, RemovePreview)> {
     let st = state.read().map_err(err)?;
-    let (plan, removal) = catalog::plan_remove(st.db.as_ref().ok_or("profile.data is not open")?, product_id, whole_group)?;
+    let (plan, removal) = catalog::plan_remove(st.db.as_ref().ok_or("profile.data is not open (Settings > Data files > Save & open)")?, product_id, whole_group)?;
     let ids: HashSet<u32> = removal.titles.iter().filter_map(|(id, _)| u32::try_from(*id).ok()).collect();
     let barcodes = st.inventory().map(|a| a.find_by_titles(&ids, 0).1).unwrap_or(0);
     let pending = pending(app, sessions)?.values().filter(|e| ids.contains(&e.title_id)).count();
@@ -265,7 +265,7 @@ pub fn remove_title(app: AppHandle, backups: State<Backups>, state: State<Shared
 #[tauri::command(async)]
 pub fn title_duplicates(state: State<Shared>, product_type_id: i64, title: String, release_date: String) -> Res<Vec<catalog::Duplicate>> {
     let st = state.read().map_err(err)?;
-    catalog::find_duplicates(st.db.as_ref().ok_or("profile.data is not open")?, product_type_id, &title, &release_date)
+    catalog::find_duplicates(st.db.as_ref().ok_or("profile.data is not open (Settings > Data files > Save & open)")?, product_type_id, &title, &release_date)
 }
 
 #[tauri::command(async)]
@@ -279,7 +279,7 @@ pub fn add_format(
 ) -> Res<PlanResult> {
     let plan = {
         let st = state.read().map_err(err)?;
-        catalog::plan_add_format(st.db.as_ref().ok_or("profile.data is not open")?, member_id, product_type_id, &st.inventory_title_ids())?
+        catalog::plan_add_format(st.db.as_ref().ok_or("profile.data is not open (Settings > Data files > Save & open)")?, member_id, product_type_id, &st.inventory_title_ids())?
     };
     apply_plan(&app, &backups, &state, &sessions, &plan)?;
     Ok(plan.result)
@@ -288,7 +288,7 @@ pub fn add_format(
 #[tauri::command(async)]
 pub fn title_edit_get(state: State<Shared>, product_id: i64) -> Res<catalog::TitleEdit> {
     let st = state.read().map_err(err)?;
-    catalog::edit_data(st.db.as_ref().ok_or("profile.data is not open")?, product_id)
+    catalog::edit_data(st.db.as_ref().ok_or("profile.data is not open (Settings > Data files > Save & open)")?, product_id)
 }
 
 #[tauri::command(async)]
@@ -307,7 +307,7 @@ pub fn title_update(
     };
     let plan = {
         let st = state.read().map_err(err)?;
-        catalog::plan_edit_title(st.db.as_ref().ok_or("profile.data is not open")?, &edit, poster.as_ref(), all_formats)?
+        catalog::plan_edit_title(st.db.as_ref().ok_or("profile.data is not open (Settings > Data files > Save & open)")?, &edit, poster.as_ref(), all_formats)?
     };
     apply_plan(&app, &backups, &state, &sessions, &plan)?;
     title_edit_get(state, edit.product_id)
@@ -325,7 +325,7 @@ pub fn title_carousel(
     let today = chrono::Local::now().format("%Y%m%d%H%M%S").to_string(); // time of day orders same-day moves
     let plan = {
         let st = state.read().map_err(err)?;
-        catalog::plan_carousel(st.db.as_ref().ok_or("profile.data is not open")?, product_id, add, &today)?
+        catalog::plan_carousel(st.db.as_ref().ok_or("profile.data is not open (Settings > Data files > Save & open)")?, product_id, add, &today)?
     };
     apply_plan(&app, &backups, &state, &sessions, &plan)?;
     title_edit_get(state, product_id)
@@ -334,13 +334,13 @@ pub fn title_carousel(
 #[tauri::command(async)]
 pub fn title_groups(state: State<Shared>) -> Res<Vec<catalog::GroupRow>> {
     let st = state.read().map_err(err)?;
-    Ok(catalog::group_rows(st.db.as_ref().ok_or("profile.data is not open")?))
+    Ok(catalog::group_rows(st.db.as_ref().ok_or("profile.data is not open (Settings > Data files > Save & open)")?))
 }
 
 #[tauri::command(async)]
 pub fn carousel_view(state: State<Shared>) -> Res<catalog::CarouselView> {
     let st = state.read().map_err(err)?;
-    Ok(catalog::carousel_view(st.db.as_ref().ok_or("profile.data is not open")?))
+    Ok(catalog::carousel_view(st.db.as_ref().ok_or("profile.data is not open (Settings > Data files > Save & open)")?))
 }
 
 #[tauri::command(async)]
@@ -348,7 +348,7 @@ pub fn carousel_front(app: AppHandle, backups: State<Backups>, state: State<Shar
     let today = chrono::Local::now().format("%Y%m%d%H%M%S").to_string(); // time of day orders same-day moves
     let plan = {
         let st = state.read().map_err(err)?;
-        catalog::plan_carousel_front(st.db.as_ref().ok_or("profile.data is not open")?, product_id, &today)?
+        catalog::plan_carousel_front(st.db.as_ref().ok_or("profile.data is not open (Settings > Data files > Save & open)")?, product_id, &today)?
     };
     apply_plan(&app, &backups, &state, &sessions, &plan)
 }
@@ -405,7 +405,7 @@ pub(crate) fn next_free(inv: &Archive, start: &str, taken: &HashSet<String>) -> 
 #[tauri::command(async)]
 pub fn barcode_options(app: AppHandle, state: State<Shared>, sessions: State<Sessions>, product_id: u32) -> Res<BarcodeOptions> {
     let st = state.read().map_err(err)?;
-    let inv = st.inventory().ok_or("inventory.data is not open")?;
+    let inv = st.inventory().ok_or("inventory.data is not open (Settings > Data files > Save & open)")?;
     let edits = pending(&app, &sessions)?;
     let on_sheet = sheet_barcodes(&app);
     let mut options: Vec<BarcodeOption> = inv
@@ -416,7 +416,7 @@ pub fn barcode_options(app: AppHandle, state: State<Shared>, sessions: State<Ses
             let used = edits.contains_key(&r.barcode) || on_sheet.contains(&r.barcode);
             let suitable = r.code == StatusCode::Known && !used;
             let note = if edits.contains_key(&r.barcode) {
-                "used in this session".to_string()
+                "given to a disc, waiting to be saved".to_string()
             } else if on_sheet.contains(&r.barcode) {
                 "on the sheet".to_string()
             } else {
@@ -428,7 +428,7 @@ pub fn barcode_options(app: AppHandle, state: State<Shared>, sessions: State<Ses
     // barcodes reassigned to this title earlier in the session
     for e in edits.values().filter(|e| e.title_id == product_id) {
         if !options.iter().any(|o| o.barcode == e.barcode) {
-            options.push(BarcodeOption { barcode: e.barcode.clone(), status: "Known".into(), rentals: 0, suitable: false, note: "used in this session".into() });
+            options.push(BarcodeOption { barcode: e.barcode.clone(), status: "Known".into(), rentals: 0, suitable: false, note: "given to a disc, waiting to be saved".into() });
         }
     }
     options.sort_by(|a, b| b.suitable.cmp(&a.suitable).then(a.rentals.cmp(&b.rentals)).then(a.barcode.cmp(&b.barcode)));
@@ -457,10 +457,10 @@ pub fn barcode_check(app: AppHandle, state: State<Shared>, sessions: State<Sessi
         return Ok(BarcodeCheck { state: "invalid".into(), message: "already on the sheet".into() });
     }
     if let Some(e) = pending(&app, &sessions)?.get(b) {
-        return Ok(BarcodeCheck { state: "invalid".into(), message: format!("already used in this session for {}", e.title) });
+        return Ok(BarcodeCheck { state: "invalid".into(), message: format!("already given to {} (waiting to be saved)", e.title) });
     }
     let st = state.read().map_err(err)?;
-    let inv = st.inventory().ok_or("inventory.data is not open")?;
+    let inv = st.inventory().ok_or("inventory.data is not open (Settings > Data files > Save & open)")?;
     if st.unsorted_error().is_some() {
         return Ok(BarcodeCheck { state: "invalid".into(), message: "can't check: inventory.data is out of order (Tools > Maintenance > Sort inventory.data)".into() });
     }
@@ -576,7 +576,7 @@ pub fn disc_add(
     }
     let (title, edit) = {
         let st = state.read().map_err(err)?;
-        let inv = st.inventory().ok_or("inventory.data is not open")?;
+        let inv = st.inventory().ok_or("inventory.data is not open (Settings > Data files > Save & open)")?;
         if let Some(e) = st.unsorted_error() {
             return Err(e);
         }
@@ -600,10 +600,10 @@ pub fn disc_add(
     let current_fp = fingerprint(&inv_path);
     let message = with_session(&app, &sessions, |sess| {
         if sess.edits.iter().any(|e| e.barcode == b) {
-            return Err(format!("{b} is already used in this session"));
+            return Err(format!("{b} is already given to another disc (waiting to be saved)"));
         }
         if sess.inventory_path != inv_path {
-            return Err("the session was started with a different inventory.data; finish or discard it first".into());
+            return Err("the barcodes waiting to be saved were given with a different inventory.data; click Finish or discard them (Add discs) first".into());
         }
         let msg = match &edit {
             Some(e) if e.kind == "new" => format!("{b} (new) -> {title}"),
@@ -642,7 +642,7 @@ pub fn disc_remove(app: AppHandle, sessions: State<Sessions>, position: u32) -> 
                 let before = s.edits.len();
                 s.edits.retain(|e| !(e.position == position && e.barcode == l.barcode));
                 if s.edits.len() != before {
-                    s.log.push(LogEntry { time: now(), text: format!("label #{position} removed, {} no longer changes", l.barcode) });
+                    s.log.push(LogEntry { time: now(), text: format!("label #{position} removed; barcode {} will not be saved", l.barcode) });
                 }
                 Ok(())
             })?;
@@ -684,7 +684,7 @@ pub(crate) fn replace_inventory(
     verify: impl FnOnce(&Archive) -> Res<()>,
 ) -> Res<u64> {
     let mut st = state.write().map_err(err)?;
-    let before = st.inv.as_ref().map(|a| a.len()).ok_or("inventory.data is not open")?;
+    let before = st.inv.as_ref().map(|a| a.len()).ok_or("inventory.data is not open (Settings > Data files > Save & open)")?;
     st.inv = None; // release the memory map before replacing the file
     let tmp = format!("{path}.rbtm-new");
     let result = (|| -> Res<u64> {
@@ -778,7 +778,7 @@ pub(crate) fn pending_conflicts(inv: &Archive, edits: &[InvEdit], names: &HashMa
 /// Refuses when inventory.data is out of order (lookups are unreliable), else returns the conflicts.
 fn check_pending(state: &Shared, sess: &Session) -> Res<Vec<Conflict>> {
     let st = state.read().map_err(err)?;
-    let inv = st.inventory().ok_or("inventory.data is not open")?;
+    let inv = st.inventory().ok_or("inventory.data is not open (Settings > Data files > Save & open)")?;
     let (n, sample) = inv.count_out_of_order();
     if n > 0 {
         return Err(format!(
@@ -807,9 +807,9 @@ pub fn session_accept_conflict(app: AppHandle, state: State<Shared>, sessions: S
     let b = barcode.trim().to_string();
     let (current, found) = {
         let st = state.read().map_err(err)?;
-        let inv = st.inventory().ok_or("inventory.data is not open")?;
+        let inv = st.inventory().ok_or("inventory.data is not open (Settings > Data files > Save & open)")?;
         if inv.count_out_of_order().0 > 0 {
-            return Err("inventory.data is out of order; sort it first (Tools > Maintenance)".into());
+            return Err("inventory.data is out of order; sort it first (Tools > Maintenance > Sort inventory.data)".into());
         }
         let current = inv.find(&b).map(|(_, r)| r);
         let found = describe(current.as_ref(), &st.title_names);
@@ -846,10 +846,10 @@ pub fn session_finish(
     state: State<Shared>,
     sessions: State<Sessions>,
 ) -> Res<FinishReport> {
-    let Some(sess) = peek_session(&app, &sessions)? else { return Err("there is nothing to finish".into()) };
+    let Some(sess) = peek_session(&app, &sessions)? else { return Err("there are no barcodes waiting to be saved".into()) };
     let set = settings::load(&app);
     if sess.inventory_path != set.inventory_path || sess.profile_path != set.profile_path {
-        return Err("the selected data files differ from the ones this session was started with; select them again in Settings".into());
+        return Err("the data files open now are not the ones these barcodes were given with; select those files again in Settings, or discard the waiting barcodes".into());
     }
     let mut warnings = Vec::new();
     let path = set.inventory_path.clone();
@@ -857,7 +857,7 @@ pub fn session_finish(
     if !sess.edits.is_empty() {
         check_writable(&path, "inventory.data")?;
         if sess.inventory_fp.is_some() && sess.inventory_fp != fingerprint(&path) {
-            return Err("inventory.data was changed outside the app since this session started; nothing was written. Discard the pending changes or restore a backup.".into());
+            return Err("inventory.data was changed by another program (or replaced) after you started giving discs barcodes; nothing was saved. Discard the waiting barcodes, or restore a backup (Settings > Backups).".into());
         }
         // Every pending barcode must still be what it was when its label was added (#12)
         let conflicts = check_pending(&state, &sess)?;

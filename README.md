@@ -84,7 +84,7 @@ Make or reprint single labels and manage the sheet: export to PDF, clear, and pi
 - **Appearance:** light, dark, or match the system; text size 100-150% (also Ctrl/Cmd with + − 0). The header button switches light / dark.
 - **Data files:** the copies of `profile.data` and `inventory.data`, and the label export folder.
 - **Backups:** automatic, deduplicated snapshots before the first change of each session and at Finish (keep 50 and/or 2 GB), with restore and *Open folder*. See [docs/backups.md](docs/backups.md).
-- **Metadata services:** TMDB bearer token, and IGDB (Twitch) client ID and secret.
+- **Movie and game lookups:** TMDB bearer token, and IGDB (Twitch) client ID and secret.
 
 ![Settings](docs/screenshots/settings.png)
 

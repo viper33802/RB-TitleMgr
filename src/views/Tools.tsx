@@ -35,7 +35,7 @@ export default function Tools({
         {profileOpen && inventoryOpen ? (
           <Maintenance tables={tables.map((t) => t.name)} onDataChanged={onDataChanged} />
         ) : (
-          <p className="hint">Open profile.data and inventory.data in Settings.</p>
+          <p className="hint">Open the kiosk files first: Settings → Data files, then Save &amp; open.</p>
         )}
       </div>
       <div className="view" style={show("Tables")}>

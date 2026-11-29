@@ -123,7 +123,7 @@ export default function BackupsPanel({ onRestored }: { onRestored: (s: Status) =
                 <td>{s.created}</td>
                 <td>
                   {KIND[s.kind] ?? s.kind}
-                  {s.id === st.baselineId && <span className="tag">baseline</span>}
+                  {s.id === st.baselineId && <span className="tag" title="The first, full backup. It is never deleted automatically.">baseline</span>}
                 </td>
                 <td>{fmtBytes(s.addedBytes)}</td>
                 <td className="actions">

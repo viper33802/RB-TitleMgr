@@ -14,6 +14,7 @@ import {
   type TitleGroup,
 } from "../api";
 import NewTitleForm from "../components/NewTitleForm";
+import HelpTip from "../components/HelpTip";
 import SheetPicker from "../components/SheetPicker";
 import FormatChips from "../components/FormatChips";
 
@@ -190,7 +191,7 @@ export default function AddDiscs({
   const addFormat = async (typeId: number) => {
     if (!group) return;
     const name = group.groupName || group.members[0]?.longName;
-    if (!(await ask(`${name} has no ${typeName(typeId)} entry yet.\n\nAdd ${typeName(typeId)} to this title? It copies the title's details into a new catalog entry in profile.data.`, { title: "Add format", okLabel: `Add ${typeName(typeId)}`, cancelLabel: "Cancel" })))
+    if (!(await ask(`${name} has no ${typeName(typeId)} version yet.\n\nAdd a ${typeName(typeId)} version? The app copies the title's details for it and saves it in profile.data.`, { title: "Add format", okLabel: `Add ${typeName(typeId)}`, cancelLabel: "Cancel" })))
       return;
     setBusy("Adding format...");
     try {
@@ -256,8 +257,8 @@ export default function AddDiscs({
     const s = session;
     const n = s ? s.edits.length : 0;
     const text = n
-      ? `Write ${s!.newBarcodes} new and ${s!.reusedBarcodes} reused barcodes to inventory.data?\n\nThe file is rewritten in one pass, checked, and swapped in. With Backups on, both files are backed up afterwards (and before, if this is the first change since the app started).`
-      : "No barcode changes are pending. Close the session?";
+      ? `Save ${s!.newBarcodes + s!.reusedBarcodes} barcode(s) into inventory.data (${s!.newBarcodes} new, ${s!.reusedBarcodes} reused)?\n\nAfterwards, copy both files back to the kiosk. With Backups on (Settings), both files are backed up after saving.`
+      : "No barcodes are waiting to be saved. End this session?";
     if (!(await ask(text, { title: "Finish", okLabel: "Finish", cancelLabel: "Cancel" }))) return;
     setBusy("Finishing...");
     setFinishErr("");
@@ -277,7 +278,7 @@ export default function AddDiscs({
   };
 
   const resolveConflict = async (c: Conflict, how: "remove" | "accept") => {
-    if (how === "accept" && !(await ask(`Reassign ${c.barcode} to ${c.title}?\n\ninventory.data now has ${c.found}. Finish will overwrite that record.`, { title: "Reassign barcode", kind: "warning", okLabel: "Reassign", cancelLabel: "Cancel" })))
+    if (how === "accept" && !(await ask(`Give ${c.barcode} to ${c.title} anyway?\n\ninventory.data now has ${c.found} for it. Finish will replace that with this label's title.`, { title: "Reassign barcode", kind: "warning", okLabel: "Reassign", cancelLabel: "Cancel" })))
       return;
     try {
       if (how === "remove") {
@@ -297,7 +298,7 @@ export default function AddDiscs({
   };
 
   const discard = async () => {
-    if (!(await ask("Drop the pending inventory.data changes? Labels on the sheet and titles already added to profile.data stay.", { title: "Discard", kind: "warning", okLabel: "Discard", cancelLabel: "Cancel" })))
+    if (!(await ask("Drop the barcodes that are waiting to be saved? They won't be written to inventory.data. Labels on the sheet and titles you added stay.", { title: "Discard", kind: "warning", okLabel: "Discard", cancelLabel: "Cancel" })))
       return;
     updateSession(await api.sessionDiscard());
   };
@@ -310,7 +311,7 @@ export default function AddDiscs({
     }
   };
 
-  if (!profileOpen || !inventoryOpen) return <p className="hint">Open profile.data and inventory.data in Settings first.</p>;
+  if (!profileOpen || !inventoryOpen) return <p className="hint">Open the two kiosk files first: Settings → Data files, then Save & open.</p>;
   if (!settings || !lookups) return <p className="hint">loading...</p>;
 
   const pending = new Map((session?.edits ?? []).map((e) => [e.position, e]));
@@ -357,7 +358,7 @@ export default function AddDiscs({
                     <FormatChips formats={g.formats} />
                   </li>
                 ))}
-                {matches.length === 0 && <li className="none muted">No title in profile.data matches "{q}".</li>}
+                {matches.length === 0 && <li className="none muted">No title matches "{q}". If it's new, look it up below.</li>}
               </ul>
             )}
             {q && (
@@ -419,7 +420,7 @@ export default function AddDiscs({
                       key={t.id}
                       className={(t.id === discType ? "on " : "") + (has ? "" : "missing")}
                       disabled={!!busy}
-                      title={has ? "" : `No ${t.name} entry yet - click to add it`}
+                      title={has ? "" : `No ${t.name} version yet - click to add one`}
                       onClick={() => (has ? setDiscType(t.id) : family === 1 && group.groupId ? addFormat(t.id) : startLookup(family))}
                     >
                       {t.name}
@@ -433,7 +434,7 @@ export default function AddDiscs({
                   </button>
                 )}
               </div>
-              {family === 1 && !group.groupId && <p className="muted note">This title has no group, so other formats are added as new titles.</p>}
+              {family === 1 && !group.groupId && <p className="muted note">This title isn't in a title group, so another format is added as a separate title.</p>}
               {typeOf(discType)?.warning && <p className="warn note">{typeOf(discType)?.warning}</p>}
 
               {member && (
@@ -474,8 +475,8 @@ export default function AddDiscs({
                     <button className="primary big" onClick={add} disabled={!canAdd}>
                       {target == null ? "Sheet full" : targetLabel ? `#${target} is taken` : `Add to sheet #${target}`}
                     </button>
-                    <select value={formatId ?? ""} onChange={(e) => setFormatId(e.target.value ? Number(e.target.value) : null)} title="Label color">
-                      <option value="">label...</option>
+                    <select value={formatId ?? ""} onChange={(e) => setFormatId(e.target.value ? Number(e.target.value) : null)} title="Label colour">
+                      <option value="">label colour...</option>
                       {settings.labels.formats.map((f) => (
                         <option key={f.id} value={f.id}>
                           {f.name}
@@ -508,7 +509,7 @@ export default function AddDiscs({
           <div className="toolbar flat">
             <span>
               #{targetLabel.position}: <strong>{targetLabel.barcode}</strong> {targetLabel.title}
-              {pending.get(targetLabel.position) ? ` (${pending.get(targetLabel.position)!.kind})` : ""}
+              {pending.get(targetLabel.position) ? ` (${pending.get(targetLabel.position)!.kind === "new" ? "new barcode" : "reused barcode"}, saved when you click Finish)` : ""}
             </span>
             <button onClick={() => remove(targetLabel.position)}>Remove</button>
           </div>
@@ -518,6 +519,7 @@ export default function AddDiscs({
       <div className="pane disc-session">
         <div className="toolbar">
           <strong>Session</strong>
+          <HelpTip text="Everything you change is listed here. New titles and formats are saved at once; the barcodes you give discs wait here until you click Finish, which saves them into inventory.data. If you close the app first, they are kept for next time." />
           <button className="primary" onClick={finish} disabled={!!busy || !session?.active}>
             Finish
           </button>
@@ -526,15 +528,15 @@ export default function AddDiscs({
         <div className="form-body">
           {finishErr && (
             <div className="banner error-banner">
-              <strong>Finish did not write anything.</strong> {finishErr}
-              <div className="muted">The pending changes are kept; Finish again once this is fixed.</div>
+              <strong>Nothing was saved.</strong> {finishErr}
+              <div className="muted">Your barcodes are still waiting. Fix the problem, then click Finish again.</div>
               {conflicts.length > 0 && (
                 <ul className="conflicts">
                   {conflicts.map((c) => (
                     <li key={c.barcode}>
-                      <strong>#{c.position} {c.barcode}</strong> for {c.title}: expected {c.expected}, inventory.data now has {c.found}.{" "}
+                      <strong>#{c.position} {c.barcode}</strong> for {c.title}: when you added this label, inventory.data had {c.expected}; now it has {c.found}.{" "}
                       <button onClick={() => resolveConflict(c, "remove")}>Remove label</button>{" "}
-                      <button onClick={() => resolveConflict(c, "accept")} title="Finish writes this label's title over what inventory.data has now">
+                      <button onClick={() => resolveConflict(c, "accept")} title="Keep this label: Finish replaces what inventory.data has now with this label's title">
                         Reassign anyway
                       </button>
                     </li>
@@ -545,31 +547,31 @@ export default function AddDiscs({
           )}
           {session?.active && session.fromEarlierRun && session.edits.length > 0 && (
             <div className="banner">
-              Unfinished session from {session.started}: {session.edits.length} barcode change(s) not written yet. Finish writes them;{" "}
+              {session.edits.length} barcode(s) from {session.started} were never saved. Click Finish to save them, or{" "}
               <a href="#" className="link" onClick={(e) => (e.preventDefault(), discard())}>
                 discard
               </a>{" "}
-              drops them.
+              them.
             </div>
           )}
-          {session?.filesChanged && <div className="banner">The selected data files differ from the ones this session started with.</div>}
+          {session?.filesChanged && <div className="banner">The data files open now are not the ones these barcodes were given with. Select those files again in Settings, or discard the waiting barcodes.</div>}
           {report && (
             <div className="banner ok">
-              Finished: {report.newBarcodes} new, {report.reusedBarcodes} reused barcode(s) written; inventory.data has{" "}
+              Saved {report.newBarcodes + report.reusedBarcodes} barcode(s) ({report.newBarcodes} new, {report.reusedBarcodes} reused). inventory.data now has{" "}
               {report.inventoryRecords.toLocaleString()} records.
-              {report.backup ? ` Backup taken ${report.backup}.` : ""}
+              {report.backup ? ` Backup saved ${report.backup}.` : ""}
               {report.warnings.map((w) => (
                 <div key={w} className="error">
                   {w}
                 </div>
               ))}
-              <div>Copy both files back to the kiosk together.</div>
+              <div>Now copy both files (profile.data and inventory.data) back to the kiosk together.</div>
             </div>
           )}
           {session?.active ? (
             <>
               <p className="muted">
-                Started {session.started} · {session.newBarcodes} new, {session.reusedBarcodes} reused barcode(s) pending
+                Started {session.started} · {session.newBarcodes + session.reusedBarcodes} barcode(s) waiting to be saved ({session.newBarcodes} new, {session.reusedBarcodes} reused)
               </p>
               <ul className="log">
                 {[...session.log].reverse().map((l, i) => (
@@ -580,7 +582,7 @@ export default function AddDiscs({
               </ul>
             </>
           ) : (
-            !report && <p className="muted">No changes yet. The session starts with the first change.</p>
+            !report && <p className="muted">No changes yet.</p>
           )}
         </div>
       </div>
