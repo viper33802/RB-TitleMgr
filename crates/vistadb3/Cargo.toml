@@ -1,7 +1,7 @@
 [package]
 name = "vistadb3"
 description = "Native reader/writer for VistaDB 3.5 database files (reverse-engineered)"
-version.workspace = true
+version = "0.2.0"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true

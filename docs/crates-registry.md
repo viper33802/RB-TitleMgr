@@ -76,8 +76,10 @@ order. License: `MIT OR Apache-2.0`.
 
 ### Release steps
 
-The version comes from `[workspace.package] version` in the root
-`Cargo.toml`, and all five crates share it. Bump it, commit, then check
+Most crates take their version from `[workspace.package] version` in the
+root `Cargo.toml`. A crate that is released on its own sets `version` in its
+own `Cargo.toml` instead (vistadb3 does, from 0.2.0). Bump the right one,
+commit, then check
 before you upload:
 
 ```bash
