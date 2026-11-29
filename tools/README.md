@@ -51,3 +51,14 @@ done
 cp tools/vistadb-oracle/experiments/*.json work/exp/
 VISTADB_SAMPLE=input/profile.data VISTADB_EXPDIR=work/exp cargo test -p vistadb3 --release --test writer_oracle -- --nocapture
 ```
+
+## wiki-pdf
+Builds one PDF user guide (cover, contents, every wiki page, screenshots embedded, links between
+pages kept) from the Gitea wiki, for sharing with testers. Needs Python 3.10+ and Chrome,
+Chromium or Edge (set `CHROME=/path/to/chrome` if it isn't found).
+```
+python3 tools/wiki-pdf/build.py              # -> work/wiki-pdf/RB-TitleManager-User-Guide.pdf
+python3 tools/wiki-pdf/build.py --html-only  # HTML only; print it from any browser
+```
+The pages and images are fetched from the wiki on the server, so publish wiki changes first.
+Output goes to `work/` (gitignored): the PDF is a hand-out, not part of the repo.
