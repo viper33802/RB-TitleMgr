@@ -381,6 +381,8 @@ pub fn maint_check(state: State<Shared>) -> Res<CheckReport> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::*;
 
     /// The sample's own titles pass the kiosk-rule validation, and the profile plans work.
@@ -393,11 +395,39 @@ mod tests {
             .filter_map(|(k, r)| catalog::validate_catalog(&k, &r.to_string()).err().map(|e| format!("{k}: {e}")))
             .collect();
         eprintln!("{} sample titles fail validation: {:?}", bad.len(), &bad[..bad.len().min(10)]);
+        // Expected counts come from the sample itself: it is a working copy that changes as the
+        // app is tried on it (a fixed 75 here went stale when one title joined both carousels).
+        let titles = catalog::records(&db, "ProductCatalog");
+        let in_carousel = |r: &rbrecord::Table| {
+            r.get("genres").and_then(RV::as_table).is_some_and(|g| g.indexed().any(|(k, _)| matches!(k.as_i64(), Some(HIT_MOVIES | TOP_20))))
+        };
+        let keys_where = |f: &dyn Fn(&rbrecord::Table) -> bool| -> BTreeSet<String> {
+            titles.iter().filter(|(_, r)| f(r)).map(|(k, _)| k.clone()).collect()
+        };
+        let planned = |p: &Plan| -> BTreeSet<String> {
+            p.ops.iter().map(|o| match o { Op::Update { key, .. } => key.clone(), other => panic!("unexpected {other:?}") }).collect()
+        };
+
         let p = plan_profile(&db, "clearCarousel", "", "").unwrap();
-        assert_eq!(p.ops.len(), 75); // 57 Hit Movies + 24 Top 20, 6 titles in both
-        assert_eq!(plan_profile(&db, "clearDoNotRent", "", "").unwrap().ops.len(), 0);
+        let expected = keys_where(&in_carousel);
+        assert!(!expected.is_empty(), "sample has no carousel titles");
+        assert_eq!(planned(&p), expected);
+        for o in &p.ops {
+            let Op::Update { values, .. } = o else { unreachable!() };
+            let r = rbrecord::Table::parse(values[0].1.as_str().unwrap()).unwrap();
+            assert!(!in_carousel(&r), "carousel genre left in a planned record");
+            if let Some(rel) = r.get("release_date").filter(|v| !v.is_nil()) {
+                assert_eq!(r.get("sort_date"), Some(rel), "sort date not reset to the release date");
+            }
+        }
+
+        let p = plan_profile(&db, "clearDoNotRent", "", "").unwrap();
+        assert_eq!(planned(&p), keys_where(&|r| r.get("do_not_rent_date").is_some()));
         assert!(plan_profile(&db, "removeField", "Store", "zip").is_err());
         assert!(plan_profile(&db, "removeField", "ProductCatalog", "product_type_id").is_err());
-        assert_eq!(plan_profile(&db, "removeField", "ProductCatalog", "stars").unwrap().ops.len(), 11695);
+        let p = plan_profile(&db, "removeField", "ProductCatalog", "stars").unwrap();
+        let expected = keys_where(&|r| r.get("stars").is_some());
+        assert!(!expected.is_empty(), "sample has no titles with stars");
+        assert_eq!(planned(&p), expected);
     }
 }
