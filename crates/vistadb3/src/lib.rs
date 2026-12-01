@@ -337,7 +337,9 @@ impl Database {
         for t in &self.tables {
             // data trees are keyed by row id: interior entries carry no columns
             trees.push((t.name.clone(), t.root, t.columns.iter().map(col_spec).collect(), Vec::new()));
-            for ix in &t.indexes {
+            // compound keys (HALCounters KioskFunctionCheckData `SampleDate;UserToken`) have no
+            // single key column spec: their index trees are not checked
+            for ix in t.indexes.iter().filter(|ix| !ix.key_expression.contains(';')) {
                 let key = t.column(ix.key_expression.trim()).ok_or(Error::Corrupt("index key column"))?;
                 trees.push((format!("{}.{}", t.name, ix.name), ix.root, vec![col_spec(key)], vec![col_spec(key)]));
             }

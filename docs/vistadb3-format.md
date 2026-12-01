@@ -46,7 +46,15 @@ and a transaction the engine has no record of counts as committed, so in a file 
 rollback copy is dead and the live row is the one unflagged entry per row id. Copies are not
 cleaned up until the database is packed: the 2026-11-29 kiosk capture's HALData `Inventory_v1`
 has 720 live rows and 15561 copies (row 1 alone has ~50, spanning several leaf pages). Readers
-skip them (they still take part in the delta chain); the writer only matches unflagged entries.
+skip them (they still take part in the delta chain).
+
+Writing such tables (the HAL tables have no indexes, so rows are addressed by row id): entry
+order within a data tree is (row id, txn id, flag) - checked over both HAL images, 0 violations -
+and interior separators carry the version too, so a descent with key (row id, 0, live) reaches
+the live entry. All live entries in both images have version 0. vistadb3 updates the live entry
+in place with version 0 (the engine's transaction-id-0 path in `BC.BB.w`) and leaves rollback
+copies alone; a delete removes only the live entry. **[inferred]** that the kiosk engine reads
+the result the same way - not yet checked with an oracle write on a HAL file.
 
 ## Column codecs **[confirmed]**
 | Type | Codec |

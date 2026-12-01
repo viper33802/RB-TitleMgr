@@ -18,6 +18,14 @@
 //!   above, as for inserts. The row's out-of-line values go to the free list. A node whose last
 //!   entry goes is unlinked (siblings re-linked, separator removed from the parent, recursively)
 //!   and its page is left as it was. Row count - 1; last row id unchanged.
+//! * Rows are addressed by primary key (`update`/`delete`, via the first index) or by row id
+//!   (`update_by_row_id`/`delete_by_row_id`, for tables without indexes such as the kiosk HAL
+//!   files). Data-tree entries sort by (row id, transaction id, rollback flag); only the live
+//!   entry of a row is ever touched, rollback copies stay. Updates re-encode the live entry in
+//!   place with version 0 - the engine's non-transactional path (`BC.BB.w`, transaction id 0).
+//!   That HAL's own engine leaves the same picture after its transactional updates is inferred
+//!   from the files (all live entries have version 0), not oracle-verified.
+//! * Inserts into tables without indexes need no key column; compound index keys are refused.
 
 use std::{
     cmp::Ordering,
@@ -62,6 +70,9 @@ impl SplitPolicy {
         }
     }
 }
+
+/// Interior nodes walked to reach a node: (page offset, child index taken).
+type TreePath = Vec<(u64, usize)>;
 
 struct NodeBuf {
     off: u64,
@@ -145,6 +156,13 @@ pub fn apply(path: impl AsRef<Path>, changes: &Changes) -> Result<()> {
     Ok(())
 }
 
+/// Data-tree entry order (`iT.iv` comparator): row id, then transaction id (version low 31
+/// bits), then live before rollback copy. Live entries in files at rest have version 0, so the
+/// live entry is the first of its row id.
+fn data_key(e: &EntryData) -> (u32, u32, bool) {
+    (e.row_id, e.version as u32 & 0x7fff_ffff, is_rollback_copy(e.version))
+}
+
 /// Key ordering used by VistaDB indexes for the keys in these files: culture compare that is
 /// case-insensitive first (verified: zero inversions over every index of the sample), ordinal
 /// as the tie-break.
@@ -204,7 +222,7 @@ impl<'a> WriteTx<'a> {
                 _ => a.row_id.cmp(&b.row_id),
             }
         } else {
-            a.row_id.cmp(&b.row_id)
+            data_key(a).cmp(&data_key(b))
         }
     }
 
@@ -433,15 +451,18 @@ impl<'a> WriteTx<'a> {
         let last = u32_at(&hdr_page, last_at)?;
         let row_id = last + 1;
 
-        // unique key check (before any allocation)
-        let key = values
-            .iter()
-            .find(|(c, _)| t.columns.first().is_some_and(|k| k.name.eq_ignore_ascii_case(c)))
-            .and_then(|(_, v)| v.as_str())
-            .ok_or(Error::Corrupt("missing key column"))?
-            .to_string();
-        if self.find_key(&t, &key)?.is_some() {
-            return Err(Error::Duplicate(key));
+        // unique key check (before any allocation); tables without indexes have no key
+        check_simple_indexes(&t)?;
+        if let Some(ix) = t.indexes.first() {
+            let key = values
+                .iter()
+                .find(|(c, _)| c.eq_ignore_ascii_case(ix.key_expression.trim()))
+                .and_then(|(_, v)| v.as_str())
+                .ok_or(Error::Corrupt("missing key column"))?
+                .to_string();
+            if self.find_key(&t, &key)?.is_some() {
+                return Err(Error::Duplicate(key));
+            }
         }
 
         // columns (extents are allocated here, before any node split - engine order)
@@ -475,12 +496,7 @@ impl<'a> WriteTx<'a> {
         }
 
         // data tree
-        let data_tree = Tree {
-            leaf_specs: t.columns.iter().map(col_spec).collect(),
-            inner_specs: Vec::new(),
-            policy: SplitPolicy::Data,
-            keyed: false,
-        };
+        let data_tree = data_tree(&t);
         let row = EntryData { row_id, child: None, version: 0, bitmap, cols: cols.clone() };
         self.tree_insert(&data_tree, t.root, row)?;
         // rowset header: count + last row id (raw ints in the first header row)
@@ -491,29 +507,28 @@ impl<'a> WriteTx<'a> {
         Ok(row_id)
     }
 
-    /// Update columns of the row with primary key `key`. Key columns cannot change. Out-of-line
-    /// values are re-stored the way the engine does it (old extents freed, then reallocated).
+    /// Update columns of the row with primary key `key` (the table's first index). Key columns
+    /// cannot change. Out-of-line values are re-stored the way the engine does it (old extents
+    /// freed, then reallocated).
     pub fn update(&mut self, table: &str, key: &str, values: &[(&str, Value)]) -> Result<()> {
-        self.check_no_abandoned()?;
         let t = self.db.table(table).ok_or(Error::Corrupt("no such table"))?.clone();
         let row_id = self.find_key(&t, key)?.ok_or_else(|| Error::NotFound(key.to_string()))?;
-        let tree = Tree { leaf_specs: t.columns.iter().map(col_spec).collect(), inner_specs: Vec::new(), policy: SplitPolicy::Data, keyed: false };
-        // descend by row id
-        let mut path: Vec<(u64, usize)> = Vec::new();
-        let mut off = t.root;
-        let mut leaf = loop {
-            let n = self.load(&tree, off)?;
-            if n.is_leaf() {
-                break n;
-            }
-            let idx = n.entries.iter().rposition(|e| e.row_id <= row_id).unwrap_or(0);
-            path.push((off, idx));
-            off = n.entries[idx].child.ok_or(Error::Corrupt("interior entry without child"))?;
-        };
-        let pos = leaf.entries.iter().position(|e| e.row_id == row_id && !is_rollback_copy(e.version)).ok_or(Error::Corrupt("row not in data tree"))?;
+        self.update_by_row_id(table, row_id, values)
+    }
+
+    /// Update columns of the row with row id `row_id` (see [`Row::row_id`](crate::Row)); works on
+    /// tables without indexes. Index key columns cannot change. The live entry is re-encoded in
+    /// place with version 0, which is what the engine writes outside a transaction (`BC.BB.w`
+    /// with transaction id 0); rollback copies of the row are left alone (never visible).
+    pub fn update_by_row_id(&mut self, table: &str, row_id: u32, values: &[(&str, Value)]) -> Result<()> {
+        self.check_no_abandoned()?;
+        let t = self.db.table(table).ok_or(Error::Corrupt("no such table"))?.clone();
+        check_simple_indexes(&t)?;
+        let tree = data_tree(&t);
+        let (path, mut leaf, pos) = self.locate_row(&tree, t.root, row_id)?;
         for (name, v) in values {
             let (ci, c) = t.columns.iter().enumerate().find(|(_, c)| c.name.eq_ignore_ascii_case(name)).ok_or(Error::Corrupt("no such column"))?;
-            if ci == 0 || t.indexes.iter().any(|ix| ix.key_expression.trim().eq_ignore_ascii_case(&c.name)) {
+            if is_index_key(&t, ci) {
                 return Err(Error::Corrupt("key columns cannot be updated"));
             }
             if matches!(v, Value::Null) && !c.allow_null {
@@ -535,6 +550,18 @@ impl<'a> WriteTx<'a> {
         self.flush(&tree, leaf, &path)
     }
 
+    /// Descend to the live entry of `row_id`: (path, leaf, position in the leaf).
+    fn locate_row(&self, tree: &Tree, root: u64, row_id: u32) -> Result<(TreePath, NodeBuf, usize)> {
+        let probe = EntryData { row_id, child: None, version: 0, bitmap: Vec::new(), cols: Vec::new() };
+        let (path, leaf) = self.descend(tree, root, |e| data_key(e) <= data_key(&probe))?;
+        let pos = leaf
+            .entries
+            .iter()
+            .position(|e| e.row_id == row_id && !is_rollback_copy(e.version))
+            .ok_or_else(|| Error::NotFound(format!("row id {row_id}")))?;
+        Ok((path, leaf, pos))
+    }
+
     fn check_no_abandoned(&self) -> Result<()> {
         if self.node_abandoned {
             return Err(Error::Corrupt("insert/update after a delete emptied a B-tree node: do the deletes last, or in their own transaction"));
@@ -547,12 +574,19 @@ impl<'a> WriteTx<'a> {
     pub fn delete(&mut self, table: &str, key: &str) -> Result<()> {
         let t = self.db.table(table).ok_or(Error::Corrupt("no such table"))?.clone();
         let row_id = self.find_key(&t, key)?.ok_or_else(|| Error::NotFound(key.to_string()))?;
-        let data_tree = Tree { leaf_specs: t.columns.iter().map(col_spec).collect(), inner_specs: Vec::new(), policy: SplitPolicy::Data, keyed: false };
+        self.delete_by_row_id(table, row_id)
+    }
+
+    /// Delete the row with row id `row_id`; works on tables without indexes. Only the live entry
+    /// goes; rollback copies of the row stay (never visible), as the engine leaves them.
+    pub fn delete_by_row_id(&mut self, table: &str, row_id: u32) -> Result<()> {
+        let t = self.db.table(table).ok_or(Error::Corrupt("no such table"))?.clone();
+        check_simple_indexes(&t)?;
+        let data_tree = data_tree(&t);
         // the row (for its key columns and extents)
-        let (path, leaf) = self.descend(&data_tree, t.root, |e| e.row_id <= row_id)?;
-        let pos = leaf.entries.iter().position(|e| e.row_id == row_id && !is_rollback_copy(e.version)).ok_or(Error::Corrupt("row not in data tree"))?;
+        let (_, leaf, pos) = self.locate_row(&data_tree, t.root, row_id)?;
         let row = leaf.entries[pos].clone();
-        drop((path, leaf));
+        drop(leaf);
         for c in &row.cols {
             if let Stored::Ext(e) = c {
                 self.free_ext(e);
@@ -572,8 +606,7 @@ impl<'a> WriteTx<'a> {
             let pos = leaf.entries.iter().position(|e| e.row_id == row_id && !is_rollback_copy(e.version)).ok_or(Error::Corrupt("row not in index"))?;
             self.remove_entry(&tree, leaf, pos, &path)?;
         }
-        let (path, leaf) = self.descend(&data_tree, t.root, |e| e.row_id <= row_id)?;
-        let pos = leaf.entries.iter().position(|e| e.row_id == row_id && !is_rollback_copy(e.version)).ok_or(Error::Corrupt("row not in data tree"))?;
+        let (path, leaf, pos) = self.locate_row(&data_tree, t.root, row_id)?;
         self.remove_entry(&data_tree, leaf, pos, &path)?;
         let (mut hp, count_at, _) = self.rowset_counters(t.header_offset)?;
         let count = u32_at(&hp, count_at)?;
@@ -657,4 +690,22 @@ impl<'a> WriteTx<'a> {
             off = n.entries[idx].child.ok_or(Error::Corrupt("interior entry without child"))?;
         }
     }
+}
+
+fn data_tree(t: &Table) -> Tree {
+    Tree { leaf_specs: t.columns.iter().map(col_spec).collect(), inner_specs: Vec::new(), policy: SplitPolicy::Data, keyed: false }
+}
+
+/// Column `ci` is an index key (index keys are single columns here; see [`check_simple_indexes`]).
+fn is_index_key(t: &Table, ci: usize) -> bool {
+    t.indexes.iter().any(|ix| ix.key_expression.trim().eq_ignore_ascii_case(&t.columns[ci].name))
+}
+
+/// The writer maintains single-column string indexes only (profile.data). A compound key such
+/// as HALCounters `KioskFunctionCheckData` (`SampleDate;UserToken`) is refused up front.
+fn check_simple_indexes(t: &Table) -> Result<()> {
+    if t.indexes.iter().any(|ix| ix.key_expression.contains(';')) {
+        return Err(Error::Corrupt("compound index keys are not supported by the writer"));
+    }
+    Ok(())
 }
