@@ -64,3 +64,25 @@ fn hal_files_decode_every_datetime() {
         }
     }
 }
+
+/// Rollback copies (entry version with the high bit set) are never returned: a scan yields one row
+/// per row id, matching the rowset header's row count, and every row is reachable by row id.
+/// The 2026-11-29 kiosk capture's Inventory_v1 holds 720 live rows and 15561 rollback copies.
+#[test]
+fn hal_files_skip_rollback_copies() {
+    let Ok(dir) = std::env::var("VISTADB_HAL_DIR") else {
+        eprintln!("VISTADB_HAL_DIR not set; skipping");
+        return;
+    };
+    for file in ["HALData.vdb3", "HALCounters.vdb3"] {
+        let db = Database::open(format!("{dir}/{file}")).expect("open");
+        for table in db.tables() {
+            let rows: Vec<_> = db.scan(table).map(|r| r.expect("row")).collect();
+            assert_eq!(rows.len(), table.row_count as usize, "{file} {}", table.name);
+            assert!(rows.windows(2).all(|w| w[0].row_id < w[1].row_id), "{file} {}: row ids not strictly rising", table.name);
+            for r in &rows {
+                assert_eq!(db.get_by_row_id(table, r.row_id).expect("get").as_ref(), Some(r), "{file} {} row {}", table.name, r.row_id);
+            }
+        }
+    }
+}

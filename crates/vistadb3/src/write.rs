@@ -30,7 +30,7 @@ use std::{
 use crate::{
     codec::u32_at,
     col_spec,
-    node::{decode_stored, encode_node, read_entry, EntryData, Ext, Node, NodeHeader, Stored},
+    node::{decode_stored, encode_node, is_rollback_copy, read_entry, EntryData, Ext, Node, NodeHeader, Stored},
     ColSpec, ColumnType, Database, Error, Result, Table, Value, NONE,
 };
 
@@ -510,7 +510,7 @@ impl<'a> WriteTx<'a> {
             path.push((off, idx));
             off = n.entries[idx].child.ok_or(Error::Corrupt("interior entry without child"))?;
         };
-        let pos = leaf.entries.iter().position(|e| e.row_id == row_id).ok_or(Error::Corrupt("row not in data tree"))?;
+        let pos = leaf.entries.iter().position(|e| e.row_id == row_id && !is_rollback_copy(e.version)).ok_or(Error::Corrupt("row not in data tree"))?;
         for (name, v) in values {
             let (ci, c) = t.columns.iter().enumerate().find(|(_, c)| c.name.eq_ignore_ascii_case(name)).ok_or(Error::Corrupt("no such column"))?;
             if ci == 0 || t.indexes.iter().any(|ix| ix.key_expression.trim().eq_ignore_ascii_case(&c.name)) {
@@ -550,7 +550,7 @@ impl<'a> WriteTx<'a> {
         let data_tree = Tree { leaf_specs: t.columns.iter().map(col_spec).collect(), inner_specs: Vec::new(), policy: SplitPolicy::Data, keyed: false };
         // the row (for its key columns and extents)
         let (path, leaf) = self.descend(&data_tree, t.root, |e| e.row_id <= row_id)?;
-        let pos = leaf.entries.iter().position(|e| e.row_id == row_id).ok_or(Error::Corrupt("row not in data tree"))?;
+        let pos = leaf.entries.iter().position(|e| e.row_id == row_id && !is_rollback_copy(e.version)).ok_or(Error::Corrupt("row not in data tree"))?;
         let row = leaf.entries[pos].clone();
         drop((path, leaf));
         for c in &row.cols {
@@ -569,11 +569,11 @@ impl<'a> WriteTx<'a> {
             let tree = Tree { leaf_specs: spec.clone(), inner_specs: spec, policy: SplitPolicy::Index, keyed: true };
             let probe = EntryData { row_id, child: None, version: 0, bitmap: vec![0], cols: vec![row.cols[ci].clone()] };
             let (path, leaf) = self.descend(&tree, ix.root, |e| self.cmp_entries(&tree, e, &probe) != Ordering::Greater)?;
-            let pos = leaf.entries.iter().position(|e| e.row_id == row_id).ok_or(Error::Corrupt("row not in index"))?;
+            let pos = leaf.entries.iter().position(|e| e.row_id == row_id && !is_rollback_copy(e.version)).ok_or(Error::Corrupt("row not in index"))?;
             self.remove_entry(&tree, leaf, pos, &path)?;
         }
         let (path, leaf) = self.descend(&data_tree, t.root, |e| e.row_id <= row_id)?;
-        let pos = leaf.entries.iter().position(|e| e.row_id == row_id).ok_or(Error::Corrupt("row not in data tree"))?;
+        let pos = leaf.entries.iter().position(|e| e.row_id == row_id && !is_rollback_copy(e.version)).ok_or(Error::Corrupt("row not in data tree"))?;
         self.remove_entry(&data_tree, leaf, pos, &path)?;
         let (mut hp, count_at, _) = self.rowset_counters(t.header_offset)?;
         let count = u32_at(&hp, count_at)?;
@@ -647,7 +647,7 @@ impl<'a> WriteTx<'a> {
         loop {
             let n = self.load(&tree, off)?;
             if n.is_leaf() {
-                return Ok(n.entries.iter().find(|e| matches!(e.cols.first(), Some(Stored::Str(s)) if s == key)).map(|e| e.row_id));
+                return Ok(n.entries.iter().find(|e| !is_rollback_copy(e.version) && matches!(e.cols.first(), Some(Stored::Str(s)) if s == key)).map(|e| e.row_id));
             }
             let idx = n
                 .entries

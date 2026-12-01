@@ -37,6 +37,17 @@ u32  colsLen
 ```
 Entries in a node must be decoded sequentially from the first.
 
+### Rollback copies (version high bit) **[confirmed: `BC.BB` w/H, `iV.it.tJ`]**
+`version` = transaction id in the low 31 bits; bit 31 set marks a **rollback copy**. When a
+transaction updates or deletes a row, the engine first inserts a copy of the old row with
+`version = txnId | 0x80000000` next to it (tree order: row id, then txn id, then unflagged
+before flagged). The visibility check hides a flagged entry once its transaction has committed,
+and a transaction the engine has no record of counts as committed, so in a file at rest every
+rollback copy is dead and the live row is the one unflagged entry per row id. Copies are not
+cleaned up until the database is packed: the 2026-11-29 kiosk capture's HALData `Inventory_v1`
+has 720 live rows and 15561 copies (row 1 alone has ~50, spanning several leaf pages). Readers
+skip them (they still take part in the delta chain); the writer only matches unflagged entries.
+
 ## Column codecs **[confirmed]**
 | Type | Codec |
 |---|---|

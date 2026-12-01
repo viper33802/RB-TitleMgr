@@ -276,18 +276,33 @@ impl Database {
         loop {
             let node = self.node(off)?;
             if node.is_leaf() {
-                return Ok(self.leaf_rows(&node, &specs)?.into_iter().find(|r| r.row_id == row_id));
+                break;
             }
+            // Strictly below: one row id's entries (live + rollback copies) can span leaves, and
+            // the live one may sit before the leaf whose first entry carries that row id.
             let entries = node.entries()?;
             let child = entries
                 .iter()
                 .rev()
-                .find(|e| e.row_id <= row_id)
+                .find(|e| e.row_id < row_id)
                 .or(entries.first())
                 .and_then(|e| e.child)
                 .ok_or(Error::Corrupt("interior entry without child"))?;
             off = child;
         }
+        // Walk right until past the row id.
+        while off != NONE {
+            let node = self.node(off)?;
+            let rows = self.leaf_rows(&node, &specs)?;
+            if let Some(r) = rows.iter().find(|r| r.row_id == row_id) {
+                return Ok(Some(r.clone()));
+            }
+            if node.entries()?.last().is_some_and(|e| e.row_id > row_id) {
+                return Ok(None);
+            }
+            off = node.right;
+        }
+        Ok(None)
     }
 
     /// Look up a row by primary-key value using the table's primary index leaves.
@@ -384,8 +399,11 @@ impl Database {
         let mut out = Vec::with_capacity(node.count);
         let mut prev: Option<Vec<Value>> = None;
         for e in node.entries()? {
+            // Rollback copies still take part in the delta chain, so decode every entry.
             let values = self.decode_cols(node.page, &e, specs, prev.as_deref())?;
-            out.push(Row { row_id: e.row_id, values: values.clone() });
+            if !e.is_rollback_copy() {
+                out.push(Row { row_id: e.row_id, values: values.clone() });
+            }
             prev = Some(values);
         }
         Ok(out)

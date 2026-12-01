@@ -25,6 +25,18 @@ impl Entry<'_> {
     pub fn end(&self) -> usize {
         self.cols_start + self.cols_len
     }
+    pub fn is_rollback_copy(&self) -> bool {
+        is_rollback_copy(self.version)
+    }
+}
+
+/// Entry version = `transaction id | 0x80000000` marks a rollback copy: the engine's before-image
+/// of a row a transaction updated or deleted, stored next to the live entry (same row id, sorted
+/// after an unflagged entry of the same transaction). Readers never see it once that transaction
+/// committed, and the engine treats any transaction it has no record of as committed, so on a
+/// file at rest these are leftovers: skip them. The live row is the entry without the flag.
+pub(crate) fn is_rollback_copy(version: i32) -> bool {
+    version < 0
 }
 
 pub(crate) fn read_entry<'a>(b: &'a [u8], o: usize, prev: Option<(u32, i32)>) -> Result<Entry<'a>> {
