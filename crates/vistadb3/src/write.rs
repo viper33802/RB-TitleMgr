@@ -17,7 +17,9 @@
 //!   entry is re-encoded, its delta base changed); a new first entry refreshes the separators
 //!   above, as for inserts. The row's out-of-line values go to the free list. A node whose last
 //!   entry goes is unlinked (siblings re-linked, separator removed from the parent, recursively)
-//!   and its page is left as it was. Row count - 1; last row id unchanged.
+//!   and its page is left as it was. Row count - 1; last row id unchanged. When the last rows
+//!   go, the root (which never moves) becomes an empty root leaf: flags 3, no entries, no
+//!   siblings - the node header of every empty table in the kiosk files (#20).
 //! * Rows are addressed by primary key (`update`/`delete`, via the first index) or by row id
 //!   (`update_by_row_id`/`delete_by_row_id`, for tables without indexes such as the kiosk HAL
 //!   files). Data-tree entries sort by (row id, transaction id, rollback flag); only the live
@@ -635,6 +637,16 @@ impl<'a> WriteTx<'a> {
     fn remove_entry(&mut self, tree: &Tree, mut node: NodeBuf, pos: usize, path: &[(u64, usize)]) -> Result<()> {
         if node.entries.len() > 1 || node.is_root() {
             node.entries.remove(pos);
+            if node.entries.is_empty() && !node.is_leaf() {
+                // The table's last rows are gone: the root (which never moves) becomes an empty
+                // root leaf - the shape of every empty table in the kiosk files (flags 3, no
+                // entries, no siblings). Whether the engine itself does exactly this on deleting
+                // the last row is not oracle-checked; an interior node without entries is
+                // unreadable (#20).
+                node.header.flags = FLAG_ROOT | FLAG_LEAF;
+                node.header.left = NONE;
+                node.header.right = NONE;
+            }
             if pos == 0 && !node.entries.is_empty() && !path.is_empty() {
                 self.update_separators(tree, path, &node)?;
             }

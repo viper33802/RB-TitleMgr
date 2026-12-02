@@ -56,6 +56,14 @@ in place with version 0 (the engine's transaction-id-0 path in `BC.BB.w`) and le
 copies alone; a delete removes only the live entry. **[inferred]** that the kiosk engine reads
 the result the same way - not yet checked with an oracle write on a HAL file.
 
+**Empty tables** (#20): every empty table in the kiosk files has a root page that is a root
+leaf with no entries and no siblings (node flags 3, count 0, left/right = none) - HALData
+`BarcodesInBin` (capture) and HALCounters `HardwareCorrection_v2` / `KioskFunctionCheckData`.
+When deletes remove a table's last rows, vistadb3 rewrites the root in place to exactly that
+node header (byte-identical over the 48 header bytes to all three). The capture's empty
+`BarcodesInBin` was recreated (new header and root pages), so how the engine itself handles
+deleting the last row is **[inferred]**, not observed.
+
 ## Column codecs **[confirmed]**
 | Type | Codec |
 |---|---|

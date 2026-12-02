@@ -130,3 +130,68 @@ fn hal_writes_by_row_id() {
     assert_eq!(c_after[0].values[val_c], Value::Int(42));
     assert_eq!(c_after[1..], c_before[1..]);
 }
+
+/// #20: deleting a table's last rows empties its interior root. The root becomes an empty root
+/// leaf (like every empty table in the kiosk files), the table reads back as empty, and rows can
+/// be inserted again in a later transaction.
+#[test]
+fn hal_delete_last_rows() {
+    let Ok(dir) = std::env::var("VISTADB_HAL_DIR") else {
+        eprintln!("VISTADB_HAL_DIR not set; skipping");
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let hal = tmp.path().join("HALData.vdb3");
+    std::fs::copy(format!("{dir}/HALData.vdb3"), &hal).unwrap();
+    let mut perm = std::fs::metadata(&hal).unwrap().permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    perm.set_readonly(false);
+    std::fs::set_permissions(&hal, perm).unwrap();
+
+    // make sure the table has rows spread over more than one leaf (the capture's is empty)
+    {
+        let db = Database::open(&hal).unwrap();
+        let mut tx = db.begin_write();
+        for i in 0..60 {
+            tx.insert("BarcodesInBin", &[("Barcode", Value::Text(format!("{:09}", 900_000_000 + i))), ("PutTime", Value::DateTime(638_000_000_000_000_000))])
+                .unwrap();
+        }
+        let ch = tx.finish();
+        drop(db);
+        apply(&hal, &ch).unwrap();
+    }
+    check_consistent(&hal);
+    let ids: Vec<u32> = rows(&hal, "BarcodesInBin").iter().map(|r| r.row_id).collect();
+    assert!(ids.len() >= 60);
+
+    {
+        let db = Database::open(&hal).unwrap();
+        let mut tx = db.begin_write();
+        for &id in &ids {
+            tx.delete_by_row_id("BarcodesInBin", id).unwrap();
+        }
+        let ch = tx.finish();
+        drop(db);
+        apply(&hal, &ch).unwrap();
+    }
+    check_consistent(&hal);
+    assert!(rows(&hal, "BarcodesInBin").is_empty());
+
+    let new_id = {
+        let db = Database::open(&hal).unwrap();
+        let mut tx = db.begin_write();
+        let id = tx
+            .insert("BarcodesInBin", &[("Barcode", Value::Text("123456789".into())), ("PutTime", Value::DateTime(638_000_000_000_000_000))])
+            .unwrap();
+        let ch = tx.finish();
+        drop(db);
+        apply(&hal, &ch).unwrap();
+        id
+    };
+    check_consistent(&hal);
+    let after = rows(&hal, "BarcodesInBin");
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].row_id, new_id);
+    assert!(new_id > *ids.last().unwrap(), "row ids are not reused");
+    assert_eq!(after[0].values[0], Value::Text("123456789".into()));
+}
