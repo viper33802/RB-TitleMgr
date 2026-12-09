@@ -176,6 +176,9 @@ jobs:
 
       - name: Publish titlemgr-core, titlemgr-web, titlemgr-http
         env:
+          # the registry needs a login even to read its index; cargo only sends the
+          # token once a credential provider is configured
+          CARGO_REGISTRIES_GITEA_CREDENTIAL_PROVIDER: cargo:token
           CARGO_REGISTRIES_GITEA_TOKEN: Bearer ${{ secrets.GITEA_TOKEN }}
         run: |
           set -euo pipefail
