@@ -3,7 +3,7 @@ name = "titlemgr-core"
 description = "RB TitleManager's logic (catalog rules, Add discs session and Finish, lookups, maintenance, labels, backups) behind a Host trait, for the desktop app and web hosts"
 # titlemgr-core, titlemgr-http and titlemgr-web are released together with the
 # app and share its version (src-tauri/Cargo.toml, tauri.conf.json, package.json).
-version = "0.1.1"
+version = "0.1.2"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true

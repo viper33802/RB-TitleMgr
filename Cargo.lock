@@ -3256,7 +3256,7 @@ checksum = "20675572f6f24e9e76ef639bc5552774ed45f1c30e2951e1e99c59888861c539"
 
 [[package]]
 name = "rb-titlemgr"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "serde_json",
  "tauri",
@@ -4594,7 +4594,7 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "titlemgr-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -4613,7 +4613,7 @@ dependencies = [
 
 [[package]]
 name = "titlemgr-http"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -4628,7 +4628,7 @@ dependencies = [
 
 [[package]]
 name = "titlemgr-web"
-version = "0.1.1"
+version = "0.1.2"
 
 [[package]]
 name = "tokio"
