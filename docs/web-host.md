@@ -83,7 +83,7 @@ go to `work/titlemgr-serve/` (or `--dir`).
 
 The three crates share the app's version (`src-tauri/Cargo.toml`, `tauri.conf.json`,
 `package.json`). A `v*` tag publishes them to the Gitea Cargo registry (`release.yml`, job
-`crates`, which needs the `CARGO_REGISTRY_TOKEN` secret), next to the installers. RB-Recomp pins
+`crates`, with the job's own `GITEA_TOKEN`), next to the installers. RB-Recomp pins
 that version, so its CI needs no Node.js. See [crates-registry.md](crates-registry.md).
 
 ## inventory.data with an RB-Recomp kiosk

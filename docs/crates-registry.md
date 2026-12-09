@@ -104,9 +104,8 @@ These let another program host TitleManager in a browser (see [web-host.md](web-
 They are released with the app and share its version (`src-tauri/Cargo.toml`,
 `tauri.conf.json`, `package.json`): bump all six together.
 
-- A `v*` tag publishes them from Gitea Actions (`release.yml`, job `crates`). That job needs a
-  repository secret **`CARGO_REGISTRY_TOKEN`**: a token with the `write:package` scope, the token
-  itself (the job adds `Bearer`). Without the secret the job skips publishing with a warning.
+- A `v*` tag publishes them from Gitea Actions (`release.yml`, job `crates`), with the job's own
+  `GITEA_TOKEN` (the same token the installer jobs use for the release).
 - titlemgr-core depends on the library crates through the registry, so a library change it needs
   must be published (with a new version) **before** the tag.
 - By hand, after `npm run build`:
