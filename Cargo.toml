@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["src-tauri", "crates/vistadb3", "crates/plc-archive", "crates/rbrecord", "crates/labels", "crates/snapstore"]
+members = ["src-tauri", "crates/vistadb3", "crates/plc-archive", "crates/rbrecord", "crates/labels", "crates/snapstore", "crates/titlemgr-core", "crates/titlemgr-http", "crates/titlemgr-web"]
 
 [workspace.package]
 version = "0.1.0"

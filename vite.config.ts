@@ -7,6 +7,9 @@ const host = process.env.TAURI_DEV_HOST;
 // https://vite.dev/config/
 export default defineConfig(() => ({
   plugins: [react()],
+  // relative asset paths: the same build is served by the desktop app and under any web prefix
+  // (e.g. /titlemgr/ in the kiosk web UI, titlemgr-web)
+  base: "./",
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //

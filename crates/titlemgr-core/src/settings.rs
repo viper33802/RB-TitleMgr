@@ -1,10 +1,9 @@
-//! Persistent app settings (JSON in the per-user app config dir). Keys mirror the legacy
+//! Persistent app settings (JSON; where it lives is up to the [`crate::Host`]). Keys mirror the legacy
 //! TitleManager config where they still apply.
 
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{collections::BTreeMap, path::Path};
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager};
 
 /// Label printing settings. Defaults reproduce SLS12_TitleBarcodes.V6_2.py.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -82,25 +81,11 @@ pub struct Settings {
     pub igdb_client_secret: String,
 }
 
-pub fn config_file(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
-    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    Ok(dir.join(name))
+pub fn load_file(path: &Path) -> Settings {
+    std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
 }
 
-fn path(app: &AppHandle) -> Result<PathBuf, String> {
-    config_file(app, "settings.json")
-}
-
-pub fn load(app: &AppHandle) -> Settings {
-    path(app)
-        .ok()
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
-}
-
-pub fn save(app: &AppHandle, s: &Settings) -> Result<(), String> {
+pub fn save_file(path: &Path, s: &Settings) -> Result<(), String> {
     let json = serde_json::to_string_pretty(s).map_err(|e| e.to_string())?;
-    std::fs::write(path(app)?, json).map_err(|e| e.to_string())
+    std::fs::write(path, json).map_err(|e| e.to_string())
 }

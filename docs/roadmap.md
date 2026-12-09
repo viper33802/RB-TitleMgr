@@ -16,10 +16,10 @@ The app runs on a separate device against copies of the kiosk files (see `docs/w
 ## Next (ordered for the primary workflow in docs/workflow.md)
 1. ~~VistaDB writer~~ - **done**: inserts + updates byte-identical to the engine (`crates/vistadb3`, `tests/writer_oracle.rs`).
    ~~Backups~~ - **done**: deduplicated snapshots (`crates/snapstore`), page journal for crash safety (`vistadb3::apply_journaled` / `recover`), Settings > Backups. See `docs/backups.md`.
-   ~~profile.data writes in the app~~ - **done**: new movie / new game / add format to group (`src-tauri/src/catalog.rs`), journaled and verified (`profile_write.rs`); kiosk checks (date format, runtime, type and rating warnings). Results read correctly with the original VistaDB engine.
+   ~~profile.data writes in the app~~ - **done**: new movie / new game / add format to group (`crates/titlemgr-core/src/catalog.rs`), journaled and verified (`profile_write.rs`); kiosk checks (date format, runtime, type and rating warnings). Results read correctly with the original VistaDB engine.
 2. ~~inventory.data writes in the app~~ - **done**: pending barcodes in `session.json`, written at Finish with `plc_archive::rewrite` (checked, atomic rename); see `docs/backups.md`.
 3. ~~Add discs view~~ - **done**: the search -> resolve title (existing / add format / new title) -> barcode -> sheet position loop, with Finish. New titles are entered by hand until step 4.
-4. ~~TMDB / IGDB clients~~ - **done**: search + details pre-fill the new-title form (`src-tauri/src/metadata.rs`), legacy requests and field rules; posters downloaded and converted on Create. Needs the keys in Settings and internet; mapping is unit-tested against recorded response shapes (not yet run against the live APIs).
+4. ~~TMDB / IGDB clients~~ - **done**: search + details pre-fill the new-title form (`crates/titlemgr-core/src/metadata.rs`), legacy requests and field rules; posters downloaded and converted on Create. Needs the keys in Settings and internet; mapping is unit-tested against recorded response shapes (not yet run against the live APIs).
 5. ~~Title editing~~ - **done**: Titles panel > Edit (editable fields only, every other field kept; group name; poster; do-not-rent date) and Add to / Remove from carousel (whole group, legacy rules).
 6. ~~Tools > DB maintenance~~ - **done**: Tools tab (Maintenance, Tables, Inventory). Each action counts first, then applies with a backup: clear stale thinning statuses, reset rental counts (scoped), clear carousel, clear do-not-rent dates, remove a field (protected tables and required fields refused), integrity check (re-encode, full table reads, kiosk parse rules, archive order, duplicate barcodes).
 
@@ -41,7 +41,7 @@ The app runs on a separate device against copies of the kiosk files (see `docs/w
 - **Backups** (Settings > Backups): on by default, can be turned off; keep 50 and/or 2 GB; one full compressed copy of the oldest backup; folder in the app data folder with an Open folder link.
 - **Raw DB browsers are kept** for long-term troubleshooting, now under **Tools**: the generic table browser (every profile.data table, record fields flattened, raw record text) and the full inventory.data grid.
 - **Tools > DB maintenance** (implemented):
-  - inventory.data (decided; the kiosk never writes this file, so its statuses and counts are a frozen Redbox snapshot):
+  - inventory.data (decided; the stock Redbox software never writes this file, so its statuses and counts are a frozen Redbox snapshot. The RB-Recomp kiosk does write it: see `docs/web-host.md`):
     - **Clear stale thinning statuses**: Thinned (3), Rebalancing (7) and Redeployment (8) -> Known across the whole file. These are Redbox thin orders that would get reused barcodes pulled. Written like every inventory.data change: new file, checked, swapped in.
     - **Damaged, WrongTitle, Fraud (and PR1/PR2, believed to be promotion statuses; unused by the kiosk code and absent from the sample) are never cleared globally**: they protect against vending a bad original disc. They are cleared only when a barcode is reused (see `docs/workflow.md`).
     - **Reset rental counts**: available, optionally scoped (title / barcode prefix / status), not a default. Counts are the only wear indicator for original Redbox discs.

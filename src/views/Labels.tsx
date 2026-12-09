@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { api, type InvFind, type InvRow, type Label, type LabelSettings, type Settings, type TitleRow } from "../api";
+import { api, exportSheet, type InvFind, type InvRow, type Label, type LabelSettings, type Settings, type TitleRow } from "../api";
 import type { LabelRequest } from "../App";
 import HelpTip from "../components/HelpTip";
 import LabelPreview from "../components/LabelPreview";
@@ -133,8 +133,7 @@ export default function Labels({
 
   const exportPdf = async () => {
     try {
-      const p = await api.sheetExport(true);
-      setMsg(`Exported ${p}`);
+      setMsg(await exportSheet());
     } catch (e) {
       setMsg(String(e));
     }

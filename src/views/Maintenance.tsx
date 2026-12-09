@@ -1,4 +1,4 @@
-import { ask } from "@tauri-apps/plugin-dialog";
+import { ask } from "../components/ConfirmDialog";
 import { useState } from "react";
 import { api, type CheckReport, type InvScope, type MaintResult } from "../api";
 import HelpTip from "../components/HelpTip";

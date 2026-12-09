@@ -1,0 +1,32 @@
+[package]
+name = "titlemgr-http"
+description = "HTTP API (axum) for RB TitleManager: the core's commands at POST v1/{command}, plus the embedded web front end"
+# Released together with titlemgr-core and titlemgr-web, same version.
+version = "0.1.1"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+default = ["web"]
+# Serve the embedded front end (titlemgr-web) next to the API.
+web = ["dep:titlemgr-web"]
+
+[dependencies]
+titlemgr-core = { path = "../titlemgr-core", version = "0.1.1", registry = "gitea" }
+titlemgr-web = { path = "../titlemgr-web", version = "0.1.1", registry = "gitea", optional = true }
+axum = { version = "0.8", default-features = false, features = ["json", "tokio", "http1", "original-uri"] }
+serde_json = "1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net"] }
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[[example]]
+name = "serve"
+required-features = ["web"]

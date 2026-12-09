@@ -1,7 +1,7 @@
-import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { colorSchemeDarkBlue, colorSchemeLight, themeQuartz, type Theme } from "ag-grid-community";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { api, type Appearance } from "./api";
+import { setTextScale } from "./platform";
 
 export const TEXT_SCALES = [1, 1.15, 1.3, 1.5];
 const DEFAULT: Appearance = { theme: "system", textScale: 1.15 };
@@ -58,7 +58,7 @@ export function AppearanceProvider({ children }: { children: React.ReactNode }) 
     document.documentElement.dataset.theme = dark ? "dark" : "light";
   }, [dark]);
   useEffect(() => {
-    getCurrentWebview().setZoom(appearance.textScale).catch(console.error);
+    setTextScale(appearance.textScale);
   }, [appearance.textScale]);
 
   const set = useCallback((a: Partial<Appearance>) => {

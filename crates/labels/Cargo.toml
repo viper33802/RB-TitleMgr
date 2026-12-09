@@ -1,7 +1,7 @@
 [package]
 name = "labels"
 description = "SLS12 barcode label sheet PDF generation (replaces SLS12_TitleBarcodes.V6_2.py)"
-version.workspace = true
+version = "0.1.1"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true

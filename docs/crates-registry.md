@@ -96,6 +96,29 @@ cargo publish -p labels --registry gitea
 cargo publish -p snapstore --registry gitea
 ```
 
+Own versions so far: vistadb3 (from 0.2.0), plc-archive and labels (from 0.1.1).
+
+### The TitleManager crates (titlemgr-core, titlemgr-web, titlemgr-http)
+
+These let another program host TitleManager in a browser (see [web-host.md](web-host.md)).
+They are released with the app and share its version (`src-tauri/Cargo.toml`,
+`tauri.conf.json`, `package.json`): bump all six together.
+
+- A `v*` tag publishes them from Gitea Actions (`release.yml`, job `crates`). That job needs a
+  repository secret **`CARGO_REGISTRY_TOKEN`**: a token with the `write:package` scope, the token
+  itself (the job adds `Bearer`). Without the secret the job skips publishing with a warning.
+- titlemgr-core depends on the library crates through the registry, so a library change it needs
+  must be published (with a new version) **before** the tag.
+- By hand, after `npm run build`:
+
+  ```bash
+  rm -rf crates/titlemgr-web/dist && cp -R dist crates/titlemgr-web/dist
+  cargo publish --registry gitea --allow-dirty -p titlemgr-core -p titlemgr-web -p titlemgr-http
+  ```
+
+  `crates/titlemgr-web/dist` is gitignored, hence `--allow-dirty`; the crate's `include` list
+  packages it.
+
 Every crate has `publish = ["gitea"]`, so Cargo refuses to send these
 crates to crates.io by accident. The app crate (`src-tauri`) has
 `publish = false`.

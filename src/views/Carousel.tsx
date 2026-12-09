@@ -1,4 +1,4 @@
-import { ask } from "@tauri-apps/plugin-dialog";
+import { ask } from "../components/ConfirmDialog";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { api, type CarouselView, type GroupRow } from "../api";
 import FormatChips from "../components/FormatChips";

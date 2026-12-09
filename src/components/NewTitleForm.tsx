@@ -1,6 +1,7 @@
-import { ask, open } from "@tauri-apps/plugin-dialog";
 import { useEffect, useMemo, useState } from "react";
-import { api, type Lookups, type PlanResult, type Prefill, type SearchHit, type TitleSpec } from "../api";
+import { api, type Lookups, type PlanResult, type PosterSource, type Prefill, type SearchHit, type TitleSpec } from "../api";
+import { ask } from "./ConfirmDialog";
+import PosterButton from "./PosterButton";
 
 const MOVIE_TYPES = [1, 2, 19]; // DVD, Blu-ray, 4K UHD: the formats the movie id rules cover
 
@@ -46,7 +47,7 @@ export default function NewTitleForm({
   const [description, setDescription] = useState("");
   const [cc, setCc] = useState(false);
   const [players, setPlayers] = useState("");
-  const [poster, setPoster] = useState<string | null>(null);
+  const [poster, setPoster] = useState<PosterSource | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
@@ -115,9 +116,10 @@ export default function NewTitleForm({
     setPoster(null);
     setPreview(null);
     if (p.posterPath) {
-      api.posterPreview(p.posterPath).then((d) => {
+      const downloaded: PosterSource = { path: p.posterPath };
+      api.posterPreview(downloaded).then((d) => {
         setPreview(d);
-        setPoster(p.posterPath);
+        setPoster(downloaded);
       }).catch((e) => setNotes((n) => [...n, String(e)]));
     }
   };
@@ -140,17 +142,6 @@ export default function NewTitleForm({
       setLookupMsg(String(e));
     } finally {
       setLooking("");
-    }
-  };
-
-  const pickPoster = async () => {
-    const p = await open({ title: "Poster image", filters: [{ name: "Images", extensions: ["jpg", "jpeg", "png", "webp", "gif", "bmp"] }] });
-    if (typeof p !== "string") return;
-    try {
-      setPreview(await api.posterPreview(p));
-      setPoster(p);
-    } catch (e) {
-      setMsg(String(e));
     }
   };
 
@@ -323,7 +314,14 @@ export default function NewTitleForm({
       </label>
       <div className="row">
         <span>Poster</span>
-        <button onClick={pickPoster}>Choose image...</button>
+        <PosterButton
+          label="Choose image..."
+          onPicked={(p, prev) => {
+            setPoster(p);
+            setPreview(prev);
+          }}
+          onError={setMsg}
+        />
         {preview && <img className="poster-thumb" src={preview} alt="" />}
       </div>
       <div className="toolbar flat">

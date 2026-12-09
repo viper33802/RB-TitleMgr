@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { call, capabilities, downloadSheetPdf } from "./platform";
 
 export type MediaFormat = { id: number; name: string; rgb: [number, number, number] };
 export type CodePlacement = { x: number; y: number; w: number; h: number; rotated: boolean };
@@ -246,68 +246,89 @@ export interface Conflict {
   found: string;
 }
 
+/** A poster image: a file on the machine the app runs on (downloaded poster, or picked in the
+ * desktop app), or the image itself, base64 (a file chosen in the browser). */
+export type PosterSource = { path?: string; data?: string };
+
+/** Reads a file the user chose (file input) into a poster upload. */
+export const posterFromFile = (file: File): Promise<PosterSource> =>
+  new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve({ data: String(r.result) });
+    r.onerror = () => reject(`could not read ${file.name}`);
+    r.readAsDataURL(file);
+  });
+
 export const api = {
-  getSettings: () => invoke<Settings>("get_settings"),
-  saveSettings: (settings: Settings) => invoke<Status>("save_settings", { settings }),
-  status: () => invoke<Status>("status"),
-  appearanceSave: (appearance: Appearance) => invoke<void>("appearance_save", { appearance }),
-  tableRows: (name: string) => invoke<TableRows>("table_rows", { name }),
-  titles: () => invoke<TitleRow[]>("titles"),
-  titleDetail: (productId: string) => invoke<TitleDetail | null>("title_detail", { productId }),
-  cacheImage: (name: string) => invoke<string | null>("cache_image", { name }),
-  inventoryPage: (start: number, count: number) => invoke<InvRow[]>("inventory_page", { start, count }),
-  inventoryFind: (barcode: string) => invoke<InvFind>("inventory_find", { barcode }),
-  inventoryByTitle: (titleId: number) => invoke<InvRow[]>("inventory_by_title", { titleId }),
-  inventorySearch: (mode: string, query: string, limit: number) => invoke<InvSearch>("inventory_search", { mode, query, limit }),
-  labelDefaults: () => invoke<LabelSettings>("label_defaults"),
-  sheetGet: () => invoke<Label[]>("sheet_get"),
-  sheetAdd: (label: Label) => invoke<Label[]>("sheet_add", { label }),
-  sheetRemove: (position: number) => invoke<Label[]>("sheet_remove", { position }),
-  sheetClear: () => invoke<Label[]>("sheet_clear"),
-  sheetExport: (open: boolean) => invoke<string>("sheet_export", { open }),
-  labelModules: (barcode: string) => invoke<boolean[][] | null>("label_modules", { barcode }),
-  titleCode: (title: string) => invoke<string>("title_code", { title }),
-  nextFreeBarcode: (start: string) => invoke<string>("next_free_barcode", { start }),
-  catalogLookups: () => invoke<Lookups>("catalog_lookups"),
-  titleGroup: (productId: number) => invoke<TitleGroup>("title_group", { productId }),
-  createTitle: (spec: TitleSpec, posterPath: string | null) => invoke<PlanResult>("create_title", { spec, posterPath }),
-  addFormat: (memberId: number, productTypeId: number) => invoke<PlanResult>("add_format", { memberId, productTypeId }),
-  titleEditGet: (productId: number) => invoke<TitleEdit>("title_edit_get", { productId }),
-  titleUpdate: (edit: TitleEdit, posterPath: string | null, allFormats: boolean) => invoke<TitleEdit>("title_update", { edit, posterPath, allFormats }),
-  titleGroups: () => invoke<GroupRow[]>("title_groups"),
-  carouselView: () => invoke<CarouselView>("carousel_view"),
-  carouselFront: (productId: number) => invoke<void>("carousel_front", { productId }),
-  titleCarousel: (productId: number, add: boolean) => invoke<TitleEdit>("title_carousel", { productId, add }),
-  posterPreview: (path: string) => invoke<string>("poster_preview", { path }),
-  barcodeOptions: (productId: number) => invoke<BarcodeOptions>("barcode_options", { productId }),
-  barcodeCheck: (barcode: string, productId: number) => invoke<BarcodeCheck>("barcode_check", { barcode, productId }),
-  removePreview: (productId: number, wholeGroup: boolean) => invoke<RemovePreview>("remove_preview", { productId, wholeGroup }),
-  removeTitle: (productId: number, wholeGroup: boolean) => invoke<PlanResult>("remove_title", { productId, wholeGroup }),
+  getSettings: () => call<Settings>("get_settings"),
+  saveSettings: (settings: Settings) => call<Status>("save_settings", { settings }),
+  status: () => call<Status>("status"),
+  appearanceSave: (appearance: Appearance) => call<void>("appearance_save", { appearance }),
+  tableRows: (name: string) => call<TableRows>("table_rows", { name }),
+  titles: () => call<TitleRow[]>("titles"),
+  titleDetail: (productId: string) => call<TitleDetail | null>("title_detail", { productId }),
+  cacheImage: (name: string) => call<string | null>("cache_image", { name }),
+  inventoryPage: (start: number, count: number) => call<InvRow[]>("inventory_page", { start, count }),
+  inventoryFind: (barcode: string) => call<InvFind>("inventory_find", { barcode }),
+  inventoryByTitle: (titleId: number) => call<InvRow[]>("inventory_by_title", { titleId }),
+  inventorySearch: (mode: string, query: string, limit: number) => call<InvSearch>("inventory_search", { mode, query, limit }),
+  labelDefaults: () => call<LabelSettings>("label_defaults"),
+  sheetGet: () => call<Label[]>("sheet_get"),
+  sheetAdd: (label: Label) => call<Label[]>("sheet_add", { label }),
+  sheetRemove: (position: number) => call<Label[]>("sheet_remove", { position }),
+  sheetClear: () => call<Label[]>("sheet_clear"),
+  sheetExport: (open: boolean) => call<string>("sheet_export", { open }),
+  labelModules: (barcode: string) => call<boolean[][] | null>("label_modules", { barcode }),
+  titleCode: (title: string) => call<string>("title_code", { title }),
+  nextFreeBarcode: (start: string) => call<string>("next_free_barcode", { start }),
+  catalogLookups: () => call<Lookups>("catalog_lookups"),
+  titleGroup: (productId: number) => call<TitleGroup>("title_group", { productId }),
+  createTitle: (spec: TitleSpec, poster: PosterSource | null) => call<PlanResult>("create_title", { spec, poster }),
+  addFormat: (memberId: number, productTypeId: number) => call<PlanResult>("add_format", { memberId, productTypeId }),
+  titleEditGet: (productId: number) => call<TitleEdit>("title_edit_get", { productId }),
+  titleUpdate: (edit: TitleEdit, poster: PosterSource | null, allFormats: boolean) => call<TitleEdit>("title_update", { edit, poster, allFormats }),
+  titleGroups: () => call<GroupRow[]>("title_groups"),
+  carouselView: () => call<CarouselView>("carousel_view"),
+  carouselFront: (productId: number) => call<void>("carousel_front", { productId }),
+  titleCarousel: (productId: number, add: boolean) => call<TitleEdit>("title_carousel", { productId, add }),
+  posterPreview: (poster: PosterSource) => call<string>("poster_preview", { poster }),
+  barcodeOptions: (productId: number) => call<BarcodeOptions>("barcode_options", { productId }),
+  barcodeCheck: (barcode: string, productId: number) => call<BarcodeCheck>("barcode_check", { barcode, productId }),
+  removePreview: (productId: number, wholeGroup: boolean) => call<RemovePreview>("remove_preview", { productId, wholeGroup }),
+  removeTitle: (productId: number, wholeGroup: boolean) => call<PlanResult>("remove_title", { productId, wholeGroup }),
   titleDuplicates: (productTypeId: number, title: string, releaseDate: string) =>
-    invoke<{ productId: number; label: string }[]>("title_duplicates", { productTypeId, title, releaseDate }),
-  tmdbSearch: (query: string) => invoke<SearchHit[]>("tmdb_search", { query }),
-  tmdbMovie: (id: number) => invoke<Prefill>("tmdb_movie", { id }),
-  igdbSearch: (query: string) => invoke<SearchHit[]>("igdb_search", { query }),
-  igdbGame: (id: number, productTypeId: number) => invoke<Prefill>("igdb_game", { id, productTypeId }),
-  maintInventory: (action: string, scope: InvScope, dryRun: boolean) => invoke<MaintResult>("maint_inventory", { action, scope, dryRun }),
-  maintProfile: (action: string, table: string, field: string, dryRun: boolean) => invoke<MaintResult>("maint_profile", { action, table, field, dryRun }),
-  maintCheck: () => invoke<CheckReport>("maint_check"),
-  sessionGet: () => invoke<SessionView>("session_get"),
+    call<{ productId: number; label: string }[]>("title_duplicates", { productTypeId, title, releaseDate }),
+  tmdbSearch: (query: string) => call<SearchHit[]>("tmdb_search", { query }),
+  tmdbMovie: (id: number) => call<Prefill>("tmdb_movie", { id }),
+  igdbSearch: (query: string) => call<SearchHit[]>("igdb_search", { query }),
+  igdbGame: (id: number, productTypeId: number) => call<Prefill>("igdb_game", { id, productTypeId }),
+  maintInventory: (action: string, scope: InvScope, dryRun: boolean) => call<MaintResult>("maint_inventory", { action, scope, dryRun }),
+  maintProfile: (action: string, table: string, field: string, dryRun: boolean) => call<MaintResult>("maint_profile", { action, table, field, dryRun }),
+  maintCheck: () => call<CheckReport>("maint_check"),
+  sessionGet: () => call<SessionView>("session_get"),
   discAdd: (productId: number, barcode: string, position: number, formatId: number) =>
-    invoke<DiscResult>("disc_add", { productId, barcode, position, formatId }),
-  discRemove: (position: number) => invoke<DiscResult>("disc_remove", { position }),
-  sessionFinish: () => invoke<FinishReport>("session_finish"),
-  sessionDiscard: () => invoke<SessionView>("session_discard"),
-  sessionConflicts: () => invoke<Conflict[]>("session_conflicts"),
-  sessionAcceptConflict: (barcode: string) => invoke<SessionView>("session_accept_conflict", { barcode }),
-  backupsStatus: () => invoke<BackupStatus>("backups_status"),
-  backupsSaveSettings: (backups: BackupSettings) => invoke<BackupStatus>("backups_save_settings", { backups }),
-  backupNow: () => invoke<Snapshot>("backup_now"),
-  backupRestore: (id: string) => invoke<void>("backup_restore", { id }),
-  backupDelete: (id: string) => invoke<BackupStatus>("backup_delete", { id }),
-  backupVerify: () => invoke<VerifyReport>("backup_verify"),
-  backupOpenFolder: () => invoke<void>("backup_open_folder"),
+    call<DiscResult>("disc_add", { productId, barcode, position, formatId }),
+  discRemove: (position: number) => call<DiscResult>("disc_remove", { position }),
+  sessionFinish: () => call<FinishReport>("session_finish"),
+  sessionDiscard: () => call<SessionView>("session_discard"),
+  sessionConflicts: () => call<Conflict[]>("session_conflicts"),
+  sessionAcceptConflict: (barcode: string) => call<SessionView>("session_accept_conflict", { barcode }),
+  backupsStatus: () => call<BackupStatus>("backups_status"),
+  backupsSaveSettings: (backups: BackupSettings) => call<BackupStatus>("backups_save_settings", { backups }),
+  backupNow: () => call<Snapshot>("backup_now"),
+  backupRestore: (id: string) => call<void>("backup_restore", { id }),
+  backupDelete: (id: string) => call<BackupStatus>("backup_delete", { id }),
+  backupVerify: () => call<VerifyReport>("backup_verify"),
+  backupOpenFolder: () => call<void>("backup_open_folder"),
 };
+
+/** Exports the label sheet as a PDF: into the export folder and opened (desktop), or downloaded
+ * by the browser. Returns the message to show. */
+export async function exportSheet(): Promise<string> {
+  if ((await capabilities()).exportFolder) return `Exported ${await api.sheetExport(true)}`;
+  await downloadSheetPdf();
+  return "Label PDF downloaded.";
+}
 
 export const fmtBytes = (n: number) =>
   n === 0 ? "0 KB" :

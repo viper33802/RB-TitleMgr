@@ -1,7 +1,8 @@
-import { ask } from "@tauri-apps/plugin-dialog";
+import { ask } from "../components/ConfirmDialog";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
+  exportSheet,
   type BarcodeCheck,
   type BarcodeOptions,
   type Conflict,
@@ -305,7 +306,7 @@ export default function AddDiscs({
 
   const exportPdf = async () => {
     try {
-      setMsg(`Exported ${await api.sheetExport(true)}`);
+      setMsg(await exportSheet());
     } catch (e) {
       setMsg(String(e));
     }

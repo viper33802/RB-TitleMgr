@@ -1,6 +1,7 @@
-import { ask } from "@tauri-apps/plugin-dialog";
+import { ask } from "./ConfirmDialog";
 import { useEffect, useState } from "react";
 import { api, fmtBytes, type BackupSettings, type BackupStatus, type Status } from "../api";
+import { useCapabilities } from "../platform";
 
 const KIND: Record<string, string> = {
   before: "Before changes",
@@ -14,6 +15,7 @@ export default function BackupsPanel({ onRestored }: { onRestored: (s: Status) =
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState("");
   const [showList, setShowList] = useState(false);
+  const caps = useCapabilities();
 
   const refresh = () => api.backupsStatus().then(setSt).catch((e) => setMsg(String(e)));
   useEffect(() => {
@@ -91,9 +93,11 @@ export default function BackupsPanel({ onRestored }: { onRestored: (s: Status) =
         <span className="muted">
           {count === 0 ? "No backups yet" : `${count} backup${count === 1 ? "" : "s"} · ${fmtBytes(st.sizeBytes)}`}
         </span>
-        <a href="#" className="link" onClick={(e) => (e.preventDefault(), api.backupOpenFolder().catch((x) => setMsg(String(x))))}>
-          Open folder
-        </a>
+        {caps.opener && (
+          <a href="#" className="link" onClick={(e) => (e.preventDefault(), api.backupOpenFolder().catch((x) => setMsg(String(x))))}>
+            Open folder
+          </a>
+        )}
         <button disabled={!!busy} onClick={() => run("Backing up...", () => api.backupNow().then(() => setMsg("Backup made.")))}>
           Back up now
         </button>

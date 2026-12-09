@@ -5,15 +5,13 @@
 use plc_archive::StatusCode;
 use rbrecord::Value as RV;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, State};
-
 use crate::{
-    backups_cmd::{ensure_session_backup, Backups},
+    backups::ensure_session_backup,
     catalog::{self, Op, Plan, PlanResult, HIT_MOVIES, TOP_20},
-    data::{fingerprint, Shared},
+    data::fingerprint,
     profile_write::{apply_plan, check_writable},
-    session::{self, pending_barcodes, replace_inventory, Sessions},
-    settings,
+    session::{self, pending_barcodes, replace_inventory},
+    Ctx, DataFile,
 };
 
 type Res<T> = Result<T, String>;
@@ -92,18 +90,14 @@ fn thinning(c: StatusCode) -> bool {
 
 /// `action`: "clearThinning" (Thinned / Rebalancing / Redeployment -> Known, whole file) or
 /// "resetRentals" (rental count -> 0 within `scope`).
-#[tauri::command(async)]
 pub fn maint_inventory(
-    app: AppHandle,
-    backups: State<Backups>,
-    state: State<Shared>,
-    sessions: State<Sessions>,
+    cx: &Ctx,
     action: String,
     scope: InvScope,
     dry_run: bool,
 ) -> Res<MaintResult> {
     if action == "sortInventory" {
-        return sort_inventory(&app, &backups, &state, &sessions, dry_run);
+        return sort_inventory(cx, dry_run);
     }
     let change = |r: &mut plc_archive::Inventory| -> bool {
         match action.as_str() {
@@ -123,7 +117,7 @@ pub fn maint_inventory(
     }
     // dry run: count on the open file
     let (count, sample) = {
-        let st = state.read().map_err(err)?;
+        let st = cx.state.read().map_err(err)?;
         let a = st.inventory().ok_or("inventory.data is not open (Settings > Data files > Save & open)")?;
         let mut n = 0u64;
         let mut sample = Vec::new();
@@ -142,37 +136,45 @@ pub fn maint_inventory(
     if dry_run || count == 0 {
         return Ok(MaintResult::preview(count, sample, "barcodes", what));
     }
-    let path = settings::load(&app).inventory_path;
+    let path = cx.settings().inventory_path;
     check_writable(&path, "inventory.data")?;
-    if pending_barcodes(&app, &sessions)? > 0 {
+    if pending_barcodes(cx)? > 0 {
         return Err("Add discs has barcodes that are not saved yet; click Finish there (or discard them) first".into());
     }
-    if state.read().map_err(err)?.inv_fp != fingerprint(&path) {
-        return Err("inventory.data was changed by another program (or replaced) since the app opened it; open it again first (Settings > Data files > Save & open)".into());
-    }
-    ensure_session_backup(&app, &backups, &state)?;
-    let changed = std::cell::Cell::new(0u64);
-    replace_inventory(
-        &state,
-        &path,
-        |src, tmp| {
-            changed.set(plc_archive::rewrite_each(src, tmp, change).map_err(err)?);
-            Ok(0)
-        },
-        |_| if changed.get() == count { Ok(()) } else { Err(format!("changed {} records, expected {count}", changed.get())) },
-    )?;
+    cx.gated(&[DataFile::Inventory], || {
+        check_unchanged(cx, &path)?;
+        ensure_session_backup(cx)?;
+        let changed = std::cell::Cell::new(0u64);
+        replace_inventory(
+            &cx.state,
+            &path,
+            |src, tmp| {
+                changed.set(plc_archive::rewrite_each(src, tmp, change).map_err(err)?);
+                Ok(0)
+            },
+            |_| if changed.get() == count { Ok(()) } else { Err(format!("changed {} records, expected {count}", changed.get())) },
+        )
+    })?;
     let r = MaintResult::done(count, sample, "barcodes", what);
-    session::log(&app, &sessions, &format!("maintenance: {}", r.message))?;
+    session::log(cx, &format!("maintenance: {}", r.message))?;
     Ok(r)
 }
 
 /// Puts inventory.data back in barcode order. The kiosk and Finish both binary-search the file,
 /// so one record out of place hides barcodes and makes Finish refuse to write.
 /// Pending barcode changes are kept: they are written by Finish afterwards.
-fn sort_inventory(app: &AppHandle, backups: &Backups, state: &Shared, sessions: &Sessions, dry_run: bool) -> Res<MaintResult> {
+/// Refuses when inventory.data changed outside the app since it was opened (if the host checks).
+fn check_unchanged(cx: &Ctx, path: &str) -> Res<()> {
+    if cx.detect_outside_changes() && cx.state.read().map_err(err)?.inv_fp != fingerprint(path) {
+        return Err("inventory.data was changed by another program (or replaced) since the app opened it; open it again first (Settings > Data files > Save & open)".into());
+    }
+    Ok(())
+}
+
+fn sort_inventory(cx: &Ctx, dry_run: bool) -> Res<MaintResult> {
     const WHAT: &str = "moved back into barcode order";
     let (count, sample) = {
-        let st = state.read().map_err(err)?;
+        let st = cx.state.read().map_err(err)?;
         st.inventory().ok_or("inventory.data is not open (Settings > Data files > Save & open)")?.count_out_of_order()
     };
     if dry_run || count == 0 {
@@ -182,37 +184,33 @@ fn sort_inventory(app: &AppHandle, backups: &Backups, state: &Shared, sessions: 
         }
         return Ok(r);
     }
-    let path = settings::load(app).inventory_path;
+    let path = cx.settings().inventory_path;
     check_writable(&path, "inventory.data")?;
-    if state.read().map_err(err)?.inv_fp != fingerprint(&path) {
-        return Err("inventory.data was changed by another program (or replaced) since the app opened it; open it again first (Settings > Data files > Save & open)".into());
-    }
-    ensure_session_backup(app, backups, state)?;
-    replace_inventory(state, &path, |src, tmp| plc_archive::sort_rewrite(src, tmp).map(|_| 0).map_err(err), |_| Ok(()))?;
+    cx.gated(&[DataFile::Inventory], || {
+        check_unchanged(cx, &path)?;
+        ensure_session_backup(cx)?;
+        replace_inventory(&cx.state, &path, |src, tmp| plc_archive::sort_rewrite(src, tmp).map(|_| 0).map_err(err), |_| Ok(()))
+    })?;
     // the open session's fingerprint must follow the file, or Finish would think it was changed outside
-    session::refresh_inventory_fingerprint(app, sessions, &path)?;
+    session::refresh_inventory_fingerprint(cx, &path)?;
     let mut r = MaintResult::done(count, sample, "records", WHAT);
     r.message = format!("Sorted inventory.data: {} out-of-place record(s) moved back into barcode order.", thousands(count));
-    session::log(app, sessions, &format!("maintenance: {}", r.message))?;
+    session::log(cx, &format!("maintenance: {}", r.message))?;
     Ok(r)
 }
 
 // ------------------------------------------------------------------ profile.data
 
 /// `action`: "clearCarousel", "clearDoNotRent", or "removeField" (`field` across `table`).
-#[tauri::command(async)]
 pub fn maint_profile(
-    app: AppHandle,
-    backups: State<Backups>,
-    state: State<Shared>,
-    sessions: State<Sessions>,
+    cx: &Ctx,
     action: String,
     table: String,
     field: String,
     dry_run: bool,
 ) -> Res<MaintResult> {
     let plan = {
-        let st = state.read().map_err(err)?;
+        let st = cx.state.read().map_err(err)?;
         let db = st.db.as_ref().ok_or("profile.data is not open (Settings > Data files > Save & open)")?;
         plan_profile(db, &action, &table, field.trim())?
     };
@@ -224,7 +222,7 @@ pub fn maint_profile(
     if dry_run || count == 0 {
         return Ok(MaintResult::preview(count, sample, noun, &plan.result.summary));
     }
-    apply_plan(&app, &backups, &state, &sessions, &plan)?;
+    apply_plan(cx, &plan)?;
     Ok(MaintResult::done(count, sample, noun, &plan.result.summary))
 }
 
@@ -312,9 +310,8 @@ pub struct OrphanTitle {
 }
 
 /// Integrity check of both files (read-only).
-#[tauri::command(async)]
-pub fn maint_check(state: State<Shared>) -> Res<CheckReport> {
-    let st = state.read().map_err(err)?;
+pub fn maint_check(cx: &Ctx) -> Res<CheckReport> {
+    let st = cx.state.read().map_err(err)?;
     let mut rep = CheckReport::default();
     if let Some(db) = st.db.as_ref() {
         match db.verify_reencode() {

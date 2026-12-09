@@ -6,15 +6,13 @@
 //! 4. `vistadb3::apply_journaled` (undo journal, so a crash rolls back to before the step);
 //! 5. re-open and read every written row back through its index.
 
-use tauri::AppHandle;
 use vistadb3::{Database, Value};
 
 use crate::{
-    backups_cmd::{ensure_session_backup, Backups},
+    backups::ensure_session_backup,
     catalog::{Op, Plan},
-    data::{fingerprint, Shared},
-    session::{self, Sessions},
-    settings,
+    data::fingerprint,
+    session, Ctx, DataFile,
 };
 
 type Res<T> = Result<T, String>;
@@ -30,19 +28,26 @@ pub(crate) fn check_writable(path: &str, what: &str) -> Res<()> {
     Ok(())
 }
 
-pub(crate) fn apply_plan(app: &AppHandle, backups: &Backups, state: &Shared, sessions: &Sessions, plan: &Plan) -> Res<()> {
-    let path = settings::load(app).profile_path;
+pub(crate) fn apply_plan(cx: &Ctx, plan: &Plan) -> Res<()> {
+    let path = cx.settings().profile_path;
     check_writable(&path, "profile.data")?;
+    cx.gated(&[DataFile::Profile], || write_plan(cx, &path, plan))?;
+    session::log(cx, &plan.result.summary)?;
+    Ok(())
+}
+
+fn write_plan(cx: &Ctx, path: &str, plan: &Plan) -> Res<()> {
+    let state = &cx.state;
     {
         let st = state.read().map_err(|e| e.to_string())?;
         if st.db.is_none() {
             return Err("profile.data is not open (Settings > Data files > Save & open)".into());
         }
-        if st.profile_fp != fingerprint(&path) {
+        if cx.detect_outside_changes() && st.profile_fp != fingerprint(path) {
             return Err("profile.data was changed by another program (or replaced) since the app opened it; open it again first (Settings > Data files > Save & open)".into());
         }
     }
-    ensure_session_backup(app, backups, state)?;
+    ensure_session_backup(cx)?;
 
     let mut st = state.write().map_err(|e| e.to_string())?;
     let changes = {
@@ -61,23 +66,21 @@ pub(crate) fn apply_plan(app: &AppHandle, backups: &Backups, state: &Shared, ses
     };
     // release the memory map before writing (Windows cannot resize a mapped file)
     st.db = None;
-    let written = vistadb3::apply_journaled(&path, &changes);
+    let written = vistadb3::apply_journaled(path, &changes);
     if let Err(e) = written {
         // a failed write is rolled back from the journal before re-opening
-        let _ = vistadb3::recover(&path);
-        st.db = Database::open(&path).ok();
-        st.profile_fp = fingerprint(&path);
+        let _ = vistadb3::recover(path);
+        st.db = Database::open(path).ok();
+        st.profile_fp = fingerprint(path);
         return Err(format!("writing profile.data failed, nothing was changed: {e}"));
     }
-    let db = Database::open(&path).map_err(|e| format!("profile.data could not be re-opened after the write: {e}"))?;
+    let db = Database::open(path).map_err(|e| format!("profile.data could not be re-opened after the write: {e}"))?;
     let check = verify(&db, &plan.ops);
     st.db = Some(db);
-    st.profile_fp = fingerprint(&path);
+    st.profile_fp = fingerprint(path);
     st.load_title_names();
     drop(st);
-    check.map_err(|e| format!("{e}. The change was written but does not read back correctly; restore the last backup (Settings > Backups)."))?;
-    session::log(app, sessions, &plan.result.summary)?;
-    Ok(())
+    check.map_err(|e| format!("{e}. The change was written but does not read back correctly; restore the last backup (Settings > Backups)."))
 }
 
 /// Every written row must be found through its key index with the value we wrote; deleted rows

@@ -1,6 +1,6 @@
-import { open } from "@tauri-apps/plugin-dialog";
 import { useEffect, useMemo, useState } from "react";
-import { api, type Lookups, type TitleEdit } from "../api";
+import { api, type Lookups, type PosterSource, type TitleEdit } from "../api";
+import PosterButton from "./PosterButton";
 
 const list = (s: string) =>
   s
@@ -22,7 +22,7 @@ export default function TitleEditForm({
   const [e, setE] = useState<TitleEdit | null>(null);
   const [starring, setStarring] = useState("");
   const [directors, setDirectors] = useState("");
-  const [poster, setPoster] = useState<string | null>(null);
+  const [poster, setPoster] = useState<PosterSource | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [allFormats, setAllFormats] = useState(true);
@@ -47,17 +47,6 @@ export default function TitleEditForm({
   const ratings = lookups.ratings.filter((r) => r.family === family);
   const genres = lookups.genres.filter((g) => g.family === family);
   const runtimeOk = !e.runningTime.trim() || /^\d{1,2}:\d{2}$/.test(e.runningTime.trim());
-
-  const pickPoster = async () => {
-    const p = await open({ title: "Poster image", filters: [{ name: "Images", extensions: ["jpg", "jpeg", "png", "webp", "gif", "bmp"] }] });
-    if (typeof p !== "string") return;
-    try {
-      setPreview(await api.posterPreview(p));
-      setPoster(p);
-    } catch (x) {
-      setMsg(String(x));
-    }
-  };
 
   const save = async () => {
     setBusy(true);
@@ -172,7 +161,14 @@ export default function TitleEditForm({
       </label>
       <div className="row">
         <span>Poster</span>
-        <button onClick={pickPoster}>Replace image...</button>
+        <PosterButton
+          label="Replace image..."
+          onPicked={(p, prev) => {
+            setPoster(p);
+            setPreview(prev);
+          }}
+          onError={setMsg}
+        />
         {preview && <img className="poster-thumb" src={preview} alt="" />}
       </div>
       {e.groupId != null && (

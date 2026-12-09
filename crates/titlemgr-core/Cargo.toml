@@ -1,0 +1,29 @@
+[package]
+name = "titlemgr-core"
+description = "RB TitleManager's logic (catalog rules, Add discs session and Finish, lookups, maintenance, labels, backups) behind a Host trait, for the desktop app and web hosts"
+# titlemgr-core, titlemgr-http and titlemgr-web are released together with the
+# app and share its version (src-tauri/Cargo.toml, tauri.conf.json, package.json).
+version = "0.1.1"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+vistadb3 = { path = "../vistadb3", version = "0.2.2", registry = "gitea" }
+plc-archive = { path = "../plc-archive", version = "0.1.1", registry = "gitea" }
+rbrecord = { path = "../rbrecord", version = "0.1.0", registry = "gitea" }
+labels = { path = "../labels", version = "0.1.1", registry = "gitea" }
+snapstore = { path = "../snapstore", version = "0.1.0", registry = "gitea" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
+sha1 = "0.10"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+base64 = "0.22"
+chrono = "0.4"
+tokio = { version = "1", features = ["rt"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros"] }

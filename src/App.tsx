@@ -7,6 +7,7 @@ import SettingsView from "./views/Settings";
 import Tools from "./views/Tools";
 import Titles from "./views/Titles";
 import { ThemeToggle } from "./appearance";
+import { ConfirmHost } from "./components/ConfirmDialog";
 import "./App.css";
 
 ModuleRegistry.registerModules([AllCommunityModule]);
@@ -80,6 +81,7 @@ export default function App() {
           <button onClick={() => setTab("Tools")}>Tools → Maintenance → Sort inventory.data</button>
         </div>
       )}
+      <ConfirmHost />
       <main>
         <section className="view" style={show("Add discs")}>
           <AddDiscs

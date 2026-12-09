@@ -132,6 +132,13 @@ VISTADB_SAMPLE=/path/to/profile.data PLC_SAMPLE=/path/to/inventory.data cargo te
 ```
 Sample-based tests need copies of real data files. These are not in the repo.
 
+### In a browser
+```
+npm run build
+cargo run -p titlemgr-http --release --example serve -- --profile <copy> --inventory <copy>
+```
+then open http://127.0.0.1:8080/titlemgr/. See [docs/web-host.md](docs/web-host.md).
+
 ### Testing the metadata lookups offline
 The TMDB / IGDB base URLs can be pointed at a local mock:
 `RBTM_TMDB_URL`, `RBTM_TMDB_IMG`, `RBTM_IGDB_URL`, `RBTM_IGDB_IMG`, `RBTM_TWITCH_URL`.
@@ -139,8 +146,11 @@ The TMDB / IGDB base URLs can be pointed at a local mock:
 ## Repo layout
 | Path | What |
 |---|---|
-| `src/` | React + TypeScript UI (`views/` one file per tab) |
-| `src-tauri/` | Tauri app: commands, catalog rules, sessions, backups, metadata clients |
+| `src/` | React + TypeScript UI (`views/` one file per tab); `platform.ts` is the only file that talks to Tauri |
+| `src-tauri/` | the desktop app: a thin Tauri wrapper over `titlemgr-core` |
+| `crates/titlemgr-core` | all the app logic: catalog rules, Add discs session and Finish, backups, maintenance, TMDB / IGDB clients |
+| `crates/titlemgr-http` | HTTP API and test host, for running TitleManager in a browser (e.g. the RB-Recomp kiosk web UI) |
+| `crates/titlemgr-web` | the front-end build embedded in a crate, served by web hosts |
 | `crates/vistadb3` | VistaDB 3.5 reader / writer with page journal |
 | `crates/plc-archive` | inventory.data reader / writer |
 | `crates/rbrecord` | Redbox record text (`{ key = value , ... }`) parser / serializer |
@@ -159,5 +169,6 @@ The `crates/` libraries are published to the self-hosted Gitea Cargo registry (`
 - [docs/backups.md](docs/backups.md): backups and crash safety
 - [docs/vistadb3-format.md](docs/vistadb3-format.md): VistaDB 3.5 file format notes
 - [docs/label-layout.md](docs/label-layout.md): label sheet geometry
+- [docs/web-host.md](docs/web-host.md): running TitleManager in a browser, inside another program (the `Host` trait, mounting, the test host)
 - [docs/FRAMEWORK.md](docs/FRAMEWORK.md): why Tauri + Rust + React
 - [docs/roadmap.md](docs/roadmap.md): status and open items

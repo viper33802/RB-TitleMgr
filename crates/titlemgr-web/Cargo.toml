@@ -1,0 +1,16 @@
+[package]
+name = "titlemgr-web"
+description = "RB TitleManager's web front end (the Vite build), embedded so any host can serve it without Node"
+# Released together with titlemgr-core and titlemgr-http, same version.
+version = "0.1.1"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+build = "build.rs"
+# dist/ is a copy of the repo's Vite build (npm run build), made before publishing; it is
+# gitignored, so it has to be listed here to be packaged.
+include = ["Cargo.toml", "build.rs", "src/**", "dist/**"]
+
+[dependencies]

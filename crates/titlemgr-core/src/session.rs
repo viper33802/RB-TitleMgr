@@ -16,15 +16,13 @@ use std::{
 
 use plc_archive::{Archive, Inventory, StatusCode};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager, State};
-
 use crate::{
-    backups_cmd::{ensure_session_backup, take, Backups},
+    backups::{ensure_session_backup, take},
     catalog::{self, Lookups, PlanResult, TitleSpec},
     data::{fingerprint, Fingerprint, Shared},
-    labels_cmd::{load_sheet, save_sheet},
     profile_write::{apply_plan, check_writable},
-    settings,
+    sheet::{load_sheet, save_sheet},
+    Ctx, DataFile,
 };
 
 type Res<T> = Result<T, String>;
@@ -83,14 +81,8 @@ fn now() -> String {
     chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string()
 }
 
-fn data_dir(app: &AppHandle) -> Res<PathBuf> {
-    let d = app.path().app_data_dir().map_err(err)?;
-    std::fs::create_dir_all(&d).map_err(err)?;
-    Ok(d)
-}
-
-fn session_file(app: &AppHandle) -> Res<PathBuf> {
-    Ok(data_dir(app)?.join("session.json"))
+fn session_file(cx: &Ctx) -> Res<PathBuf> {
+    Ok(cx.data_dir()?.join("session.json"))
 }
 
 fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> Res<()> {
@@ -103,14 +95,14 @@ fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> Res<()> {
 }
 
 /// Runs `f` on the current session (loaded from disk, created if missing) and saves it.
-fn with_session<T>(app: &AppHandle, sessions: &Sessions, f: impl FnOnce(&mut Session) -> Res<T>) -> Res<T> {
-    let mut g = sessions.0.lock().map_err(err)?;
+fn with_session<T>(cx: &Ctx, f: impl FnOnce(&mut Session) -> Res<T>) -> Res<T> {
+    let mut g = cx.sessions.0.lock().map_err(err)?;
     if g.is_none() {
-        let file = session_file(app)?;
+        let file = session_file(cx)?;
         *g = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok());
     }
     if g.is_none() {
-        let s = settings::load(app);
+        let s = cx.settings();
         *g = Some(Session {
             id: chrono::Local::now().format("%Y%m%d-%H%M%S").to_string(),
             started: now(),
@@ -123,23 +115,23 @@ fn with_session<T>(app: &AppHandle, sessions: &Sessions, f: impl FnOnce(&mut Ses
     }
     let s = g.as_mut().unwrap();
     let out = f(s)?;
-    write_atomic(&session_file(app)?, &serde_json::to_vec_pretty(s).map_err(err)?)?;
+    write_atomic(&session_file(cx)?, &serde_json::to_vec_pretty(s).map_err(err)?)?;
     Ok(out)
 }
 
-fn peek_session(app: &AppHandle, sessions: &Sessions) -> Res<Option<Session>> {
-    let mut g = sessions.0.lock().map_err(err)?;
+fn peek_session(cx: &Ctx) -> Res<Option<Session>> {
+    let mut g = cx.sessions.0.lock().map_err(err)?;
     if g.is_none() {
-        *g = std::fs::read(session_file(app)?).ok().and_then(|b| serde_json::from_slice(&b).ok());
+        *g = std::fs::read(session_file(cx)?).ok().and_then(|b| serde_json::from_slice(&b).ok());
     }
     Ok(g.clone())
 }
 
 /// After the app itself rewrites inventory.data outside Finish (e.g. Maintenance > Sort), move
 /// an open session's fingerprint along so Finish does not mistake it for an outside change.
-pub(crate) fn refresh_inventory_fingerprint(app: &AppHandle, sessions: &Sessions, path: &str) -> Res<()> {
-    if peek_session(app, sessions)?.is_some_and(|s| s.inventory_fp.is_some()) {
-        with_session(app, sessions, |s| {
+pub(crate) fn refresh_inventory_fingerprint(cx: &Ctx, path: &str) -> Res<()> {
+    if peek_session(cx)?.is_some_and(|s| s.inventory_fp.is_some()) {
+        with_session(cx, |s| {
             s.inventory_fp = fingerprint(path);
             Ok(())
         })?;
@@ -147,8 +139,8 @@ pub(crate) fn refresh_inventory_fingerprint(app: &AppHandle, sessions: &Sessions
     Ok(())
 }
 
-pub(crate) fn log(app: &AppHandle, sessions: &Sessions, text: &str) -> Res<()> {
-    with_session(app, sessions, |s| {
+pub(crate) fn log(cx: &Ctx, text: &str) -> Res<()> {
+    with_session(cx, |s| {
         s.log.push(LogEntry { time: now(), text: text.to_string() });
         Ok(())
     })
@@ -156,9 +148,8 @@ pub(crate) fn log(app: &AppHandle, sessions: &Sessions, text: &str) -> Res<()> {
 
 // ------------------------------------------------------------------ title commands
 
-#[tauri::command(async)]
-pub fn catalog_lookups(state: State<Shared>) -> Res<Lookups> {
-    let st = state.read().map_err(err)?;
+pub fn catalog_lookups(cx: &Ctx) -> Res<Lookups> {
+    let st = cx.state.read().map_err(err)?;
     Ok(catalog::lookups(st.db.as_ref().ok_or("profile.data is not open (Settings > Data files > Save & open)")?))
 }
 
@@ -179,9 +170,8 @@ pub struct TitleGroup {
 }
 
 /// The title's rollup group and its formats (what "add format to group" works from).
-#[tauri::command(async)]
-pub fn title_group(state: State<Shared>, product_id: i64) -> Res<TitleGroup> {
-    let st = state.read().map_err(err)?;
+pub fn title_group(cx: &Ctx, product_id: i64) -> Res<TitleGroup> {
+    let st = cx.state.read().map_err(err)?;
     let db = st.db.as_ref().ok_or("profile.data is not open (Settings > Data files > Save & open)")?;
     let member = |id: i64| -> Res<Option<GroupMember>> {
         Ok(catalog::record(db, "ProductCatalog", &id.to_string())?.map(|r| GroupMember {
@@ -203,24 +193,17 @@ pub fn title_group(state: State<Shared>, product_id: i64) -> Res<TitleGroup> {
     }
 }
 
-#[tauri::command(async)]
 pub fn create_title(
-    app: AppHandle,
-    backups: State<Backups>,
-    state: State<Shared>,
-    sessions: State<Sessions>,
+    cx: &Ctx,
     spec: TitleSpec,
-    poster_path: Option<String>,
+    poster: Option<PosterSource>,
 ) -> Res<PlanResult> {
-    let poster = match poster_path.filter(|p| !p.trim().is_empty()) {
-        Some(p) => Some(catalog::poster_from_bytes(&std::fs::read(&p).map_err(|e| format!("poster: {e}"))?)?),
-        None => None,
-    };
+    let poster = poster_image(cx, poster)?;
     let plan = {
-        let st = state.read().map_err(err)?;
+        let st = cx.state.read().map_err(err)?;
         catalog::plan_new_title(st.db.as_ref().ok_or("profile.data is not open (Settings > Data files > Save & open)")?, &spec, poster.as_ref(), &st.inventory_title_ids())?
     };
-    apply_plan(&app, &backups, &state, &sessions, &plan)?;
+    apply_plan(cx, &plan)?;
     Ok(plan.result)
 }
 
@@ -235,129 +218,146 @@ pub struct RemovePreview {
     pending: usize,
 }
 
-fn remove_check(app: &AppHandle, state: &Shared, sessions: &Sessions, product_id: i64, whole_group: bool) -> Res<(catalog::Plan, RemovePreview)> {
-    let st = state.read().map_err(err)?;
+fn remove_check(cx: &Ctx, product_id: i64, whole_group: bool) -> Res<(catalog::Plan, RemovePreview)> {
+    let st = cx.state.read().map_err(err)?;
     let (plan, removal) = catalog::plan_remove(st.db.as_ref().ok_or("profile.data is not open (Settings > Data files > Save & open)")?, product_id, whole_group)?;
     let ids: HashSet<u32> = removal.titles.iter().filter_map(|(id, _)| u32::try_from(*id).ok()).collect();
     let barcodes = st.inventory().map(|a| a.find_by_titles(&ids, 0).1).unwrap_or(0);
-    let pending = pending(app, sessions)?.values().filter(|e| ids.contains(&e.title_id)).count();
+    let pending = pending(cx)?.values().filter(|e| ids.contains(&e.title_id)).count();
     Ok((plan, RemovePreview { removal, barcodes, pending }))
 }
 
 /// What removing a format (or the whole title group) would take out of profile.data (#17).
-#[tauri::command(async)]
-pub fn remove_preview(app: AppHandle, state: State<Shared>, sessions: State<Sessions>, product_id: i64, whole_group: bool) -> Res<RemovePreview> {
-    Ok(remove_check(&app, &state, &sessions, product_id, whole_group)?.1)
+pub fn remove_preview(cx: &Ctx, product_id: i64, whole_group: bool) -> Res<RemovePreview> {
+    Ok(remove_check(cx, product_id, whole_group)?.1)
 }
 
 /// Remove a format, or the whole title group, from profile.data (session backup, journaled).
-#[tauri::command(async)]
-pub fn remove_title(app: AppHandle, backups: State<Backups>, state: State<Shared>, sessions: State<Sessions>, product_id: i64, whole_group: bool) -> Res<PlanResult> {
-    let (plan, p) = remove_check(&app, &state, &sessions, product_id, whole_group)?;
+pub fn remove_title(cx: &Ctx, product_id: i64, whole_group: bool) -> Res<PlanResult> {
+    let (plan, p) = remove_check(cx, product_id, whole_group)?;
     if p.pending > 0 {
         return Err(format!("{} barcode(s) queued in Add discs are for this title; remove those labels (or Finish) first", p.pending));
     }
-    apply_plan(&app, &backups, &state, &sessions, &plan)?;
+    apply_plan(cx, &plan)?;
     Ok(plan.result)
 }
 
 /// Existing titles with the same name and year as the one about to be created (#7).
-#[tauri::command(async)]
-pub fn title_duplicates(state: State<Shared>, product_type_id: i64, title: String, release_date: String) -> Res<Vec<catalog::Duplicate>> {
-    let st = state.read().map_err(err)?;
+pub fn title_duplicates(cx: &Ctx, product_type_id: i64, title: String, release_date: String) -> Res<Vec<catalog::Duplicate>> {
+    let st = cx.state.read().map_err(err)?;
     catalog::find_duplicates(st.db.as_ref().ok_or("profile.data is not open (Settings > Data files > Save & open)")?, product_type_id, &title, &release_date)
 }
 
-#[tauri::command(async)]
 pub fn add_format(
-    app: AppHandle,
-    backups: State<Backups>,
-    state: State<Shared>,
-    sessions: State<Sessions>,
+    cx: &Ctx,
     member_id: i64,
     product_type_id: i64,
 ) -> Res<PlanResult> {
     let plan = {
-        let st = state.read().map_err(err)?;
+        let st = cx.state.read().map_err(err)?;
         catalog::plan_add_format(st.db.as_ref().ok_or("profile.data is not open (Settings > Data files > Save & open)")?, member_id, product_type_id, &st.inventory_title_ids())?
     };
-    apply_plan(&app, &backups, &state, &sessions, &plan)?;
+    apply_plan(cx, &plan)?;
     Ok(plan.result)
 }
 
-#[tauri::command(async)]
-pub fn title_edit_get(state: State<Shared>, product_id: i64) -> Res<catalog::TitleEdit> {
-    let st = state.read().map_err(err)?;
+pub fn title_edit_get(cx: &Ctx, product_id: i64) -> Res<catalog::TitleEdit> {
+    let st = cx.state.read().map_err(err)?;
     catalog::edit_data(st.db.as_ref().ok_or("profile.data is not open (Settings > Data files > Save & open)")?, product_id)
 }
 
-#[tauri::command(async)]
 pub fn title_update(
-    app: AppHandle,
-    backups: State<Backups>,
-    state: State<Shared>,
-    sessions: State<Sessions>,
+    cx: &Ctx,
     edit: catalog::TitleEdit,
-    poster_path: Option<String>,
+    poster: Option<PosterSource>,
     all_formats: bool,
 ) -> Res<catalog::TitleEdit> {
-    let poster = match poster_path.filter(|p| !p.trim().is_empty()) {
-        Some(p) => Some(catalog::poster_from_bytes(&std::fs::read(&p).map_err(|e| format!("poster: {e}"))?)?),
-        None => None,
-    };
+    let poster = poster_image(cx, poster)?;
     let plan = {
-        let st = state.read().map_err(err)?;
+        let st = cx.state.read().map_err(err)?;
         catalog::plan_edit_title(st.db.as_ref().ok_or("profile.data is not open (Settings > Data files > Save & open)")?, &edit, poster.as_ref(), all_formats)?
     };
-    apply_plan(&app, &backups, &state, &sessions, &plan)?;
-    title_edit_get(state, edit.product_id)
+    apply_plan(cx, &plan)?;
+    title_edit_get(cx, edit.product_id)
 }
 
-#[tauri::command(async)]
 pub fn title_carousel(
-    app: AppHandle,
-    backups: State<Backups>,
-    state: State<Shared>,
-    sessions: State<Sessions>,
+    cx: &Ctx,
     product_id: i64,
     add: bool,
 ) -> Res<catalog::TitleEdit> {
     let today = chrono::Local::now().format("%Y%m%d%H%M%S").to_string(); // time of day orders same-day moves
     let plan = {
-        let st = state.read().map_err(err)?;
+        let st = cx.state.read().map_err(err)?;
         catalog::plan_carousel(st.db.as_ref().ok_or("profile.data is not open (Settings > Data files > Save & open)")?, product_id, add, &today)?
     };
-    apply_plan(&app, &backups, &state, &sessions, &plan)?;
-    title_edit_get(state, product_id)
+    apply_plan(cx, &plan)?;
+    title_edit_get(cx, product_id)
 }
 
-#[tauri::command(async)]
-pub fn title_groups(state: State<Shared>) -> Res<Vec<catalog::GroupRow>> {
-    let st = state.read().map_err(err)?;
+pub fn title_groups(cx: &Ctx) -> Res<Vec<catalog::GroupRow>> {
+    let st = cx.state.read().map_err(err)?;
     Ok(catalog::group_rows(st.db.as_ref().ok_or("profile.data is not open (Settings > Data files > Save & open)")?))
 }
 
-#[tauri::command(async)]
-pub fn carousel_view(state: State<Shared>) -> Res<catalog::CarouselView> {
-    let st = state.read().map_err(err)?;
+pub fn carousel_view(cx: &Ctx) -> Res<catalog::CarouselView> {
+    let st = cx.state.read().map_err(err)?;
     Ok(catalog::carousel_view(st.db.as_ref().ok_or("profile.data is not open (Settings > Data files > Save & open)")?))
 }
 
-#[tauri::command(async)]
-pub fn carousel_front(app: AppHandle, backups: State<Backups>, state: State<Shared>, sessions: State<Sessions>, product_id: i64) -> Res<()> {
+pub fn carousel_front(cx: &Ctx, product_id: i64) -> Res<()> {
     let today = chrono::Local::now().format("%Y%m%d%H%M%S").to_string(); // time of day orders same-day moves
     let plan = {
-        let st = state.read().map_err(err)?;
+        let st = cx.state.read().map_err(err)?;
         catalog::plan_carousel_front(st.db.as_ref().ok_or("profile.data is not open (Settings > Data files > Save & open)")?, product_id, &today)?
     };
-    apply_plan(&app, &backups, &state, &sessions, &plan)
+    apply_plan(cx, &plan)
 }
 
-/// Poster preview (262x370 JPEG as a data URL) for a file the user picked.
-#[tauri::command(async)]
-pub fn poster_preview(path: String) -> Res<String> {
+/// A poster image for a new or edited title: a file on this machine (a downloaded TMDB/IGDB
+/// poster, or a file picked in the desktop app), or the image itself (uploaded from a browser).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PosterSource {
+    /// A file path on the machine the app runs on.
+    #[serde(default)]
+    pub path: Option<String>,
+    /// The image file's bytes, base64.
+    #[serde(default)]
+    pub data: Option<String>,
+}
+
+/// The poster's bytes. Without native file pickers the UI cannot name files on this machine, so
+/// a path must be one of the app's own downloaded posters.
+fn poster_bytes(cx: &Ctx, src: &PosterSource) -> Res<Option<Vec<u8>>> {
     use base64::Engine;
-    let p = catalog::poster_from_bytes(&std::fs::read(&path).map_err(err)?)?;
+    if let Some(d) = src.data.as_deref().filter(|d| !d.trim().is_empty()) {
+        let d = d.trim();
+        let d = d.find(";base64,").map(|i| &d[i + 8..]).unwrap_or(d); // a data URL is fine too
+        return base64::engine::general_purpose::STANDARD.decode(d).map(Some).map_err(|e| format!("poster: not a valid upload ({e})"));
+    }
+    let Some(p) = src.path.as_deref().filter(|p| !p.trim().is_empty()) else { return Ok(None) };
+    if !cx.host.capabilities().native_pickers {
+        let dir = cx.cache_dir()?.join("posters").canonicalize().ok();
+        let file = std::path::Path::new(p).canonicalize().ok();
+        if !dir.zip(file).is_some_and(|(d, f)| f.starts_with(d)) {
+            return Err("poster: only downloaded posters or uploaded images can be used here".into());
+        }
+    }
+    std::fs::read(p).map(Some).map_err(|e| format!("poster: {e}"))
+}
+
+fn poster_image(cx: &Ctx, src: Option<PosterSource>) -> Res<Option<catalog::Poster>> {
+    match src {
+        Some(s) => poster_bytes(cx, &s)?.map(|b| catalog::poster_from_bytes(&b)).transpose(),
+        None => Ok(None),
+    }
+}
+
+/// Poster preview (262x370 JPEG as a data URL) for a picked, uploaded or downloaded image.
+pub fn poster_preview(cx: &Ctx, poster: PosterSource) -> Res<String> {
+    use base64::Engine;
+    let p = poster_image(cx, Some(poster))?.ok_or("no poster image given")?;
     Ok(format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(&p.jpeg)))
 }
 
@@ -381,12 +381,12 @@ pub struct BarcodeOptions {
     next_free: Option<String>,
 }
 
-fn sheet_barcodes(app: &AppHandle) -> HashSet<String> {
-    load_sheet(app).into_iter().map(|l| l.barcode).collect()
+fn sheet_barcodes(cx: &Ctx) -> HashSet<String> {
+    load_sheet(cx).into_iter().map(|l| l.barcode).collect()
 }
 
-pub(crate) fn pending(app: &AppHandle, sessions: &Sessions) -> Res<HashMap<String, InvEdit>> {
-    Ok(peek_session(app, sessions)?.map(|s| s.edits.into_iter().map(|e| (e.barcode.clone(), e)).collect()).unwrap_or_default())
+pub(crate) fn pending(cx: &Ctx) -> Res<HashMap<String, InvEdit>> {
+    Ok(peek_session(cx)?.map(|s| s.edits.into_iter().map(|e| (e.barcode.clone(), e)).collect()).unwrap_or_default())
 }
 
 /// Next barcode >= start that is free in inventory.data, not pending and not on the sheet.
@@ -402,12 +402,11 @@ pub(crate) fn next_free(inv: &Archive, start: &str, taken: &HashSet<String>) -> 
 
 /// The title's existing barcodes (suitable ones first, lowest rental count first) and the next
 /// free new barcode. Pending session edits count as already written.
-#[tauri::command(async)]
-pub fn barcode_options(app: AppHandle, state: State<Shared>, sessions: State<Sessions>, product_id: u32) -> Res<BarcodeOptions> {
-    let st = state.read().map_err(err)?;
+pub fn barcode_options(cx: &Ctx, product_id: u32) -> Res<BarcodeOptions> {
+    let st = cx.state.read().map_err(err)?;
     let inv = st.inventory().ok_or("inventory.data is not open (Settings > Data files > Save & open)")?;
-    let edits = pending(&app, &sessions)?;
-    let on_sheet = sheet_barcodes(&app);
+    let edits = pending(cx)?;
+    let on_sheet = sheet_barcodes(cx);
     let mut options: Vec<BarcodeOption> = inv
         .find_by_title(product_id)
         .into_iter()
@@ -432,7 +431,7 @@ pub fn barcode_options(app: AppHandle, state: State<Shared>, sessions: State<Ses
         }
     }
     options.sort_by(|a, b| b.suitable.cmp(&a.suitable).then(a.rentals.cmp(&b.rentals)).then(a.barcode.cmp(&b.barcode)));
-    let start = settings::load(&app).labels.barcode_start;
+    let start = cx.settings().labels.barcode_start;
     let taken: HashSet<String> = edits.keys().cloned().chain(on_sheet).collect();
     // an unsorted file can hide used barcodes from the search (#13)
     let next_free = if st.unsorted_error().is_some() { None } else { next_free(inv, if start.trim().is_empty() { "200000000" } else { &start }, &taken).ok() };
@@ -447,19 +446,18 @@ pub struct BarcodeCheck {
     message: String,
 }
 
-#[tauri::command(async)]
-pub fn barcode_check(app: AppHandle, state: State<Shared>, sessions: State<Sessions>, barcode: String, product_id: u32) -> Res<BarcodeCheck> {
+pub fn barcode_check(cx: &Ctx, barcode: String, product_id: u32) -> Res<BarcodeCheck> {
     let b = barcode.trim();
     if labels::validate_barcode(b).is_err() {
         return Ok(BarcodeCheck { state: "invalid".into(), message: "1-10 digits".into() });
     }
-    if sheet_barcodes(&app).contains(b) {
+    if sheet_barcodes(cx).contains(b) {
         return Ok(BarcodeCheck { state: "invalid".into(), message: "already on the sheet".into() });
     }
-    if let Some(e) = pending(&app, &sessions)?.get(b) {
+    if let Some(e) = pending(cx)?.get(b) {
         return Ok(BarcodeCheck { state: "invalid".into(), message: format!("already given to {} (waiting to be saved)", e.title) });
     }
-    let st = state.read().map_err(err)?;
+    let st = cx.state.read().map_err(err)?;
     let inv = st.inventory().ok_or("inventory.data is not open (Settings > Data files > Save & open)")?;
     if st.unsorted_error().is_some() {
         return Ok(BarcodeCheck { state: "invalid".into(), message: "can't check: inventory.data is out of order (Tools > Maintenance > Sort inventory.data)".into() });
@@ -500,8 +498,8 @@ pub struct SessionView {
     files_changed: bool,
 }
 
-fn view(app: &AppHandle, s: Option<Session>, earlier: bool) -> SessionView {
-    let set = settings::load(app);
+fn view(cx: &Ctx, s: Option<Session>, earlier: bool) -> SessionView {
+    let set = cx.settings();
     match s {
         Some(s) => SessionView {
             active: true,
@@ -530,14 +528,13 @@ fn view(app: &AppHandle, s: Option<Session>, earlier: bool) -> SessionView {
 #[derive(Default)]
 pub struct StartupSession(pub Mutex<Option<bool>>);
 
-#[tauri::command(async)]
-pub fn session_get(app: AppHandle, sessions: State<Sessions>, startup: State<StartupSession>) -> Res<SessionView> {
-    let s = peek_session(&app, &sessions)?;
+pub fn session_get(cx: &Ctx) -> Res<SessionView> {
+    let s = peek_session(cx)?;
     let earlier = {
-        let mut g = startup.0.lock().map_err(err)?;
+        let mut g = cx.startup.0.lock().map_err(err)?;
         *g.get_or_insert(s.as_ref().is_some_and(|s| !s.edits.is_empty() || !s.log.is_empty()))
     };
-    Ok(view(&app, s, earlier))
+    Ok(view(cx, s, earlier))
 }
 
 #[derive(Serialize)]
@@ -549,11 +546,8 @@ pub struct DiscResult {
 }
 
 /// Put a disc's label on the sheet and queue its inventory.data change (if any).
-#[tauri::command(async)]
 pub fn disc_add(
-    app: AppHandle,
-    state: State<Shared>,
-    sessions: State<Sessions>,
+    cx: &Ctx,
     product_id: u32,
     barcode: String,
     position: u32,
@@ -561,13 +555,13 @@ pub fn disc_add(
 ) -> Res<DiscResult> {
     let b = barcode.trim().to_string();
     labels::validate_barcode(&b).map_err(err)?;
-    let s = settings::load(&app);
+    let s = cx.settings();
     check_writable(&s.inventory_path, "inventory.data")?;
     s.labels.layout.origin(position).map_err(err)?;
     if !s.labels.formats.iter().any(|f| f.id == format_id) {
         return Err(format!("unknown label format {format_id}"));
     }
-    let mut sheet = load_sheet(&app);
+    let mut sheet = load_sheet(cx);
     if sheet.iter().any(|l| l.position == position) {
         return Err(format!("position {position} is already used"));
     }
@@ -575,7 +569,7 @@ pub fn disc_add(
         return Err(format!("{b} is already on the sheet"));
     }
     let (title, edit) = {
-        let st = state.read().map_err(err)?;
+        let st = cx.state.read().map_err(err)?;
         let inv = st.inventory().ok_or("inventory.data is not open (Settings > Data files > Save & open)")?;
         if let Some(e) = st.unsorted_error() {
             return Err(e);
@@ -598,7 +592,7 @@ pub fn disc_add(
     };
     let inv_path = s.inventory_path.clone();
     let current_fp = fingerprint(&inv_path);
-    let message = with_session(&app, &sessions, |sess| {
+    let message = with_session(cx, |sess| {
         if sess.edits.iter().any(|e| e.barcode == b) {
             return Err(format!("{b} is already given to another disc (waiting to be saved)"));
         }
@@ -624,21 +618,20 @@ pub fn disc_add(
     })?;
     sheet.push(labels::Label { position, barcode: b, format_id, title });
     sheet.sort_by_key(|l| l.position);
-    save_sheet(&app, &sheet)?;
-    Ok(DiscResult { sheet, session: view(&app, peek_session(&app, &sessions)?, false), message })
+    save_sheet(cx, &sheet)?;
+    Ok(DiscResult { sheet, session: view(cx, peek_session(cx)?, false), message })
 }
 
 /// Remove a label; its queued inventory.data change (if any) is dropped with it.
-#[tauri::command(async)]
-pub fn disc_remove(app: AppHandle, sessions: State<Sessions>, position: u32) -> Res<DiscResult> {
-    let mut sheet = load_sheet(&app);
+pub fn disc_remove(cx: &Ctx, position: u32) -> Res<DiscResult> {
+    let mut sheet = load_sheet(cx);
     let removed = sheet.iter().find(|l| l.position == position).cloned();
     sheet.retain(|l| l.position != position);
-    save_sheet(&app, &sheet)?;
+    save_sheet(cx, &sheet)?;
     let mut message = String::new();
     if let Some(l) = removed {
-        if peek_session(&app, &sessions)?.is_some() {
-            with_session(&app, &sessions, |s| {
+        if peek_session(cx)?.is_some() {
+            with_session(cx, |s| {
                 let before = s.edits.len();
                 s.edits.retain(|e| !(e.position == position && e.barcode == l.barcode));
                 if s.edits.len() != before {
@@ -649,7 +642,7 @@ pub fn disc_remove(app: AppHandle, sessions: State<Sessions>, position: u32) -> 
         }
         message = format!("Removed {} from position {position}.", l.barcode);
     }
-    Ok(DiscResult { sheet, session: view(&app, peek_session(&app, &sessions)?, false), message })
+    Ok(DiscResult { sheet, session: view(cx, peek_session(cx)?, false), message })
 }
 
 // ------------------------------------------------------------------ finish / discard
@@ -665,11 +658,11 @@ pub struct FinishReport {
     warnings: Vec<String>,
 }
 
-fn archive_session(app: &AppHandle, s: &Session) -> Res<()> {
-    let dir = data_dir(app)?.join("sessions");
+fn archive_session(cx: &Ctx, s: &Session) -> Res<()> {
+    let dir = cx.data_dir()?.join("sessions");
     std::fs::create_dir_all(&dir).map_err(err)?;
     write_atomic(&dir.join(format!("{}.json", s.id)), &serde_json::to_vec_pretty(s).map_err(err)?)?;
-    let _ = std::fs::remove_file(session_file(app)?);
+    let _ = std::fs::remove_file(session_file(cx)?);
     Ok(())
 }
 
@@ -791,10 +784,9 @@ fn check_pending(state: &Shared, sess: &Session) -> Res<Vec<Conflict>> {
 }
 
 /// Pending edits that no longer match inventory.data (empty = Finish can write).
-#[tauri::command(async)]
-pub fn session_conflicts(app: AppHandle, state: State<Shared>, sessions: State<Sessions>) -> Res<Vec<Conflict>> {
-    match peek_session(&app, &sessions)? {
-        Some(s) => check_pending(&state, &s),
+pub fn session_conflicts(cx: &Ctx) -> Res<Vec<Conflict>> {
+    match peek_session(cx)? {
+        Some(s) => check_pending(&cx.state, &s),
         None => Ok(Vec::new()),
     }
 }
@@ -802,11 +794,10 @@ pub fn session_conflicts(app: AppHandle, state: State<Shared>, sessions: State<S
 /// Accept inventory.data as it is now for one conflicting barcode: the edit is re-based on the
 /// current record (it becomes a reuse of that record, or a new barcode if it is gone), so Finish
 /// writes the label's title over whatever is there. Logged.
-#[tauri::command(async)]
-pub fn session_accept_conflict(app: AppHandle, state: State<Shared>, sessions: State<Sessions>, barcode: String) -> Res<SessionView> {
+pub fn session_accept_conflict(cx: &Ctx, barcode: String) -> Res<SessionView> {
     let b = barcode.trim().to_string();
     let (current, found) = {
-        let st = state.read().map_err(err)?;
+        let st = cx.state.read().map_err(err)?;
         let inv = st.inventory().ok_or("inventory.data is not open (Settings > Data files > Save & open)")?;
         if inv.count_out_of_order().0 > 0 {
             return Err("inventory.data is out of order; sort it first (Tools > Maintenance > Sort inventory.data)".into());
@@ -815,7 +806,7 @@ pub fn session_accept_conflict(app: AppHandle, state: State<Shared>, sessions: S
         let found = describe(current.as_ref(), &st.title_names);
         (current, found)
     };
-    with_session(&app, &sessions, |s| {
+    with_session(cx, |s| {
         let e = s.edits.iter_mut().find(|e| e.barcode == b).ok_or_else(|| format!("{b} is not pending in this session"))?;
         match &current {
             Some(r) => {
@@ -831,23 +822,19 @@ pub fn session_accept_conflict(app: AppHandle, state: State<Shared>, sessions: S
         s.log.push(LogEntry { time: now(), text });
         Ok(())
     })?;
-    Ok(view(&app, peek_session(&app, &sessions)?, false))
+    Ok(view(cx, peek_session(cx)?, false))
 }
 
-pub(crate) fn pending_barcodes(app: &AppHandle, sessions: &Sessions) -> Res<usize> {
-    Ok(peek_session(app, sessions)?.map(|s| s.edits.len()).unwrap_or(0))
+pub(crate) fn pending_barcodes(cx: &Ctx) -> Res<usize> {
+    Ok(peek_session(cx)?.map(|s| s.edits.len()).unwrap_or(0))
 }
 
 /// Write all pending inventory.data changes in one pass and close the session.
-#[tauri::command(async)]
 pub fn session_finish(
-    app: AppHandle,
-    backups: State<Backups>,
-    state: State<Shared>,
-    sessions: State<Sessions>,
+    cx: &Ctx,
 ) -> Res<FinishReport> {
-    let Some(sess) = peek_session(&app, &sessions)? else { return Err("there are no barcodes waiting to be saved".into()) };
-    let set = settings::load(&app);
+    let Some(sess) = peek_session(cx)? else { return Err("there are no barcodes waiting to be saved".into()) };
+    let set = cx.settings();
     if sess.inventory_path != set.inventory_path || sess.profile_path != set.profile_path {
         return Err("the data files open now are not the ones these barcodes were given with; select those files again in Settings, or discard the waiting barcodes".into());
     }
@@ -856,38 +843,39 @@ pub fn session_finish(
     let records;
     if !sess.edits.is_empty() {
         check_writable(&path, "inventory.data")?;
-        if sess.inventory_fp.is_some() && sess.inventory_fp != fingerprint(&path) {
+        if cx.detect_outside_changes() && sess.inventory_fp.is_some() && sess.inventory_fp != fingerprint(&path) {
             return Err("inventory.data was changed by another program (or replaced) after you started giving discs barcodes; nothing was saved. Discard the waiting barcodes, or restore a backup (Settings > Backups).".into());
         }
         // Every pending barcode must still be what it was when its label was added (#12)
-        let conflicts = check_pending(&state, &sess)?;
+        let conflicts = check_pending(&cx.state, &sess)?;
         if !conflicts.is_empty() {
             return Err(format!(
                 "{} pending barcode(s) no longer match inventory.data; nothing was written. Remove those labels or accept the file as it is now, then Finish again.",
                 conflicts.len()
             ));
         }
-        ensure_session_backup(&app, &backups, &state)?;
         let upserts: Vec<Inventory> = sess
             .edits
             .iter()
             .map(|e| Inventory { barcode: e.barcode.clone(), title_id: e.title_id, code: StatusCode::Known, total_rental_count: 0 })
             .collect();
-        let r = replace_inventory(&state, &path, |src, tmp| plc_archive::rewrite(src, tmp, &upserts).map(|r| r.inserted).map_err(err), |a| {
-            for u in &upserts {
-                if a.find(&u.barcode).map(|(_, x)| x) != Some(u.clone()) {
-                    return Err(format!("{} does not read back from the new file", u.barcode));
+        records = cx.gated(&[DataFile::Inventory], || {
+            ensure_session_backup(cx)?;
+            replace_inventory(&cx.state, &path, |src, tmp| plc_archive::rewrite(src, tmp, &upserts).map(|r| r.inserted).map_err(err), |a| {
+                for u in &upserts {
+                    if a.find(&u.barcode).map(|(_, x)| x) != Some(u.clone()) {
+                        return Err(format!("{} does not read back from the new file", u.barcode));
+                    }
                 }
-            }
-            Ok(())
+                Ok(())
+            })
         })?;
-        records = r;
     } else {
-        records = state.read().map_err(err)?.inventory().map(|a| a.len()).unwrap_or(0);
+        records = cx.state.read().map_err(err)?.inventory().map(|a| a.len()).unwrap_or(0);
     }
     // whole-file check of profile.data (every node page re-encodes identically)
     {
-        let st = state.read().map_err(err)?;
+        let st = cx.state.read().map_err(err)?;
         if let Some(db) = st.db.as_ref() {
             match db.verify_reencode() {
                 Ok(rep) if !rep.1.is_empty() => warnings.push(format!("profile.data check: {} pages differ on re-encode", rep.1.len())),
@@ -900,7 +888,7 @@ pub fn session_finish(
     let reuse_n = sess.edits.len() - new_n;
     let note = format!("Finish: {new_n} new and {reuse_n} reused barcodes, {} log entries", sess.log.len());
     let backup = if set.backups.enabled {
-        match take(&app, &backups, &state, "after", &note, true) {
+        match take(cx, "after", &note, true) {
             Ok(s) => Some(s.created),
             Err(e) => {
                 warnings.push(format!("the after-finish backup failed: {e}"));
@@ -912,22 +900,21 @@ pub fn session_finish(
     };
     let mut done = sess.clone();
     done.log.push(LogEntry { time: now(), text: note });
-    archive_session(&app, &done)?;
-    *sessions.0.lock().map_err(err)? = None;
+    archive_session(cx, &done)?;
+    *cx.sessions.0.lock().map_err(err)? = None;
     Ok(FinishReport { new_barcodes: new_n, reused_barcodes: reuse_n, inventory_records: records, log: done.log, backup, warnings })
 }
 
 /// Drop the pending inventory.data changes (e.g. an unfinished session from an earlier run).
 /// profile.data changes already made stay; labels on the sheet are kept.
-#[tauri::command(async)]
-pub fn session_discard(app: AppHandle, sessions: State<Sessions>) -> Res<SessionView> {
-    if let Some(mut s) = peek_session(&app, &sessions)? {
+pub fn session_discard(cx: &Ctx) -> Res<SessionView> {
+    if let Some(mut s) = peek_session(cx)? {
         s.log.push(LogEntry { time: now(), text: format!("discarded {} pending barcode changes", s.edits.len()) });
         s.edits.clear();
-        archive_session(&app, &s)?;
+        archive_session(cx, &s)?;
     }
-    *sessions.0.lock().map_err(err)? = None;
-    Ok(view(&app, None, false))
+    *cx.sessions.0.lock().map_err(err)? = None;
+    Ok(view(cx, None, false))
 }
 
 #[cfg(test)]

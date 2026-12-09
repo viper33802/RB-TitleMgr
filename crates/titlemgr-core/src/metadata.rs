@@ -7,12 +7,10 @@ use std::{sync::Mutex, time::Duration};
 
 use serde::Serialize;
 use serde_json::Value as J;
-use tauri::{AppHandle, Manager, State};
-
 use crate::{
     catalog::{self, Lookups},
     data::Shared,
-    settings,
+    Ctx,
 };
 
 type Res<T> = Result<T, String>;
@@ -357,8 +355,8 @@ fn net_err(what: &str, e: reqwest::Error) -> String {
     }
 }
 
-async fn tmdb_get(app: &AppHandle, path: &str) -> Res<J> {
-    let token = settings::load(app).tmdb_token;
+async fn tmdb_get(cx: &Ctx, path: &str) -> Res<J> {
+    let token = cx.settings().tmdb_token;
     let token = token.trim();
     if token.is_empty() {
         return Err("add the TMDB key in Settings > Movie and game lookups".into());
@@ -379,8 +377,9 @@ async fn tmdb_get(app: &AppHandle, path: &str) -> Res<J> {
 #[derive(Default)]
 pub struct IgdbToken(Mutex<Option<(String, String, std::time::Instant)>>);
 
-async fn igdb_post(app: &AppHandle, tok: &IgdbToken, endpoint: &str, body: &str) -> Res<J> {
-    let set = settings::load(app);
+async fn igdb_post(cx: &Ctx, endpoint: &str, body: &str) -> Res<J> {
+    let tok = &cx.igdb;
+    let set = cx.settings();
     let (id, secret) = (set.igdb_client_id.trim().to_string(), set.igdb_client_secret.trim().to_string());
     if id.is_empty() || secret.is_empty() {
         return Err("add the IGDB client ID and secret in Settings > Movie and game lookups".into());
@@ -415,8 +414,8 @@ async fn igdb_post(app: &AppHandle, tok: &IgdbToken, endpoint: &str, body: &str)
     check(r, "IGDB").await?.json().await.map_err(err)
 }
 
-async fn download(app: &AppHandle, url: &str, name: &str) -> Res<String> {
-    let dir = app.path().app_cache_dir().map_err(err)?.join("posters");
+async fn download(cx: &Ctx, url: &str, name: &str) -> Res<String> {
+    let dir = cx.cache_dir()?.join("posters");
     std::fs::create_dir_all(&dir).map_err(err)?;
     let r = client()?.get(url).send().await.map_err(|e| net_err("poster", e))?;
     let bytes = check(r, "poster").await?.bytes().await.map_err(err)?;
@@ -436,22 +435,20 @@ fn quote(q: &str) -> String {
 
 // ------------------------------------------------------------------ commands
 
-#[tauri::command]
-pub async fn tmdb_search(app: AppHandle, query: String) -> Res<Vec<SearchHit>> {
+pub async fn tmdb_search(cx: &Ctx, query: String) -> Res<Vec<SearchHit>> {
     let q = query.trim();
     if q.is_empty() {
         return Err("enter a title to search".into());
     }
     let url = format!("/search/movie?query={}&include_adult=false&language=en-US&page=1", urlencode(q));
-    Ok(map_tmdb_search(&tmdb_get(&app, &url).await?))
+    Ok(map_tmdb_search(&tmdb_get(cx, &url).await?))
 }
 
-#[tauri::command]
-pub async fn tmdb_movie(app: AppHandle, state: State<'_, Shared>, id: i64) -> Res<Prefill> {
-    let v = tmdb_get(&app, &format!("/movie/{id}?language=en-US&append_to_response=credits,release_dates")).await?;
-    let mut p = map_tmdb_movie(&v, &lookups(&state)?);
+pub async fn tmdb_movie(cx: &Ctx, id: i64) -> Res<Prefill> {
+    let v = tmdb_get(cx, &format!("/movie/{id}?language=en-US&append_to_response=credits,release_dates")).await?;
+    let mut p = map_tmdb_movie(&v, &lookups(&cx.state)?);
     if let Some(path) = v.get("poster_path").and_then(J::as_str).filter(|x| !x.is_empty()) {
-        match download(&app, &format!("{}{path}", base("RBTM_TMDB_IMG", TMDB_POSTER)), &format!("tmdb-{id}{}", ext(path))).await {
+        match download(cx, &format!("{}{path}", base("RBTM_TMDB_IMG", TMDB_POSTER)), &format!("tmdb-{id}{}", ext(path))).await {
             Ok(f) => p.poster_path = Some(f),
             Err(e) => p.notes.push(format!("Poster download failed: {e}")),
         }
@@ -470,23 +467,21 @@ fn igdb_game_query(id: i64) -> String {
     )
 }
 
-#[tauri::command]
-pub async fn igdb_search(app: AppHandle, state: State<'_, Shared>, tok: State<'_, IgdbToken>, query: String) -> Res<Vec<SearchHit>> {
+pub async fn igdb_search(cx: &Ctx, query: String) -> Res<Vec<SearchHit>> {
     let q = query.trim();
     if q.is_empty() {
         return Err("enter a title to search".into());
     }
-    let v = igdb_post(&app, &tok, "games", &format!("search \"{}\"; fields name, platforms, first_release_date; limit 500;", quote(q))).await?;
-    Ok(map_igdb_search(&v, &lookups(&state)?))
+    let v = igdb_post(cx, "games", &format!("search \"{}\"; fields name, platforms, first_release_date; limit 500;", quote(q))).await?;
+    Ok(map_igdb_search(&v, &lookups(&cx.state)?))
 }
 
-#[tauri::command]
-pub async fn igdb_game(app: AppHandle, state: State<'_, Shared>, tok: State<'_, IgdbToken>, id: i64, product_type_id: i64) -> Res<Prefill> {
-    let v = igdb_post(&app, &tok, "games", &igdb_game_query(id)).await?;
+pub async fn igdb_game(cx: &Ctx, id: i64, product_type_id: i64) -> Res<Prefill> {
+    let v = igdb_post(cx, "games", &igdb_game_query(id)).await?;
     let g = v.as_array().and_then(|a| a.first()).ok_or("IGDB returned no game")?.clone();
-    let mut p = map_igdb_game(&g, product_type_id, &lookups(&state)?);
+    let mut p = map_igdb_game(&g, product_type_id, &lookups(&cx.state)?);
     if let Some(img) = g.pointer("/cover/image_id").and_then(J::as_str) {
-        match download(&app, &format!("{}/{img}.jpg", base("RBTM_IGDB_IMG", IGDB_COVER)), &format!("igdb-{img}.jpg")).await {
+        match download(cx, &format!("{}/{img}.jpg", base("RBTM_IGDB_IMG", IGDB_COVER)), &format!("igdb-{img}.jpg")).await {
             Ok(f) => p.poster_path = Some(f),
             Err(e) => p.notes.push(format!("Cover download failed: {e}")),
         }

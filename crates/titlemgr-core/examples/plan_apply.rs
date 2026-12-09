@@ -1,7 +1,7 @@
 //! Applies the three title plans to a copy of profile.data the way the app does (one journaled
 //! transaction per step), for checking the result with the original engine (vistadb-oracle).
-//! cargo run -p rb-titlemgr --release --example plan_apply -- <profile.data copy> <poster image>
-use rb_titlemgr_lib::catalog::{self, Op, TitleSpec};
+//! cargo run -p titlemgr-core --release --example plan_apply -- <profile.data copy> <poster image>
+use titlemgr_core::catalog::{self, Op, TitleSpec};
 use vistadb3::Database;
 
 fn apply(path: &str, plan: &catalog::Plan) {

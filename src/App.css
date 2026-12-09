@@ -251,3 +251,11 @@ input.bad { border-color: var(--accent); }
 .seg button:last-child { border-radius: 0 4px 4px 0; }
 .seg button.on { background: var(--sel-bg); color: var(--accent); border-color: var(--accent); position: relative; font-weight: 600; }
 .appearance .field { align-items: center; }
+
+/* in-app confirm dialog (components/ConfirmDialog.tsx) */
+.confirm-backdrop { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, .35); }
+.confirm-dialog { min-width: 320px; max-width: min(560px, 90vw); max-height: 80vh; overflow: auto; padding: 16px 18px 12px; background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 10px 32px var(--shadow); }
+.confirm-dialog h3 { margin: 0 0 8px; font-size: 15px; }
+.confirm-dialog h3.warning { color: var(--warn); }
+.confirm-dialog p { margin: 0 0 14px; white-space: pre-wrap; line-height: 1.45; }
+.confirm-buttons { display: flex; justify-content: flex-end; gap: 8px; }
