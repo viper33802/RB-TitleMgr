@@ -58,6 +58,11 @@ fn kiosk_shows_game(type_id: i64) -> bool {
 }
 /// Rating ids with a kiosk label (Redbox.Rental.Model `Ratings`).
 const KIOSK_RATINGS: [i64; 19] = [5, 6, 7, 8, 10, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26];
+/// ESRB Adults Only (#24). Redbox's own profile.data has no ProductRating row for it, but the
+/// kiosk's `Ratings` enum labels id 20 "AO". The rating lists offer it anyway, and the first
+/// title saved with it adds this row (in the same write).
+const AO_RATING_ID: i64 = 20;
+const AO_RATING: &str = r#"{ rating_id = "20" , product_family_id = 2 , name = "AO" , rating_description = "Adults Only 18+" }"#;
 /// Field order of Redbox's own ProductCatalog records.
 const DATE_FIELDS: [&str; 5] = ["release_date", "sort_date", "national_street_date", "merchandise_date", "sellthru_date"];
 
@@ -75,6 +80,20 @@ pub fn records(db: &Database, table: &str) -> Vec<(String, Rec)> {
             Some((key, rec))
         })
         .collect()
+}
+
+/// The ProductRating row for `id`, plus the insert that adds it when it is the built-in AO row
+/// that profile.data does not have yet.
+fn rating_record(db: &Database, id: i64) -> Res<(Rec, Option<Op>)> {
+    if let Some(r) = record(db, "ProductRating", &id.to_string())? {
+        return Ok((r, None));
+    }
+    if id != AO_RATING_ID {
+        return Err(format!("unknown rating {id}"));
+    }
+    let r = Rec::parse(AO_RATING).map_err(|e| e.to_string())?;
+    let op = kv("ProductRating", id.to_string(), &r, true);
+    Ok((r, Some(op)))
 }
 
 pub fn record(db: &Database, table: &str, key: &str) -> Res<Option<Rec>> {
@@ -135,6 +154,9 @@ pub fn lookups(db: &Database) -> Lookups {
             Some(Choice { id, name: text(&r, "name"), family: int(&r, "product_family_id").unwrap_or(0), warning })
         })
         .collect();
+    if !ratings.iter().any(|c| c.id == AO_RATING_ID) {
+        ratings.push(Choice { id: AO_RATING_ID, name: "AO".into(), family: GAMES, warning: None });
+    }
     ratings.sort_by_key(|c| (c.family, c.id));
     let family_genres: HashMap<i64, HashSet<i64>> = records(db, "ProductFamily")
         .into_iter()
@@ -497,13 +519,13 @@ pub fn plan_new_title(db: &Database, s: &TitleSpec, poster: Option<&Poster>, in_
     if !rt.is_empty() && !(rt.split_once(':').is_some_and(|(h, m)| (1..=2).contains(&h.len()) && m.len() == 2 && h.bytes().chain(m.bytes()).all(|b| b.is_ascii_digit()))) {
         return Err(format!("runtime {rt:?} must be H:MM, e.g. 1:42"));
     }
-    let rating = record(db, "ProductRating", &s.rating_id.to_string())?.ok_or_else(|| format!("unknown rating {}", s.rating_id))?;
+    let (rating, rating_op) = rating_record(db, s.rating_id)?;
     if int(&rating, "product_family_id").is_some_and(|f| f != family) {
         return Err("the rating does not belong to this product family".into());
     }
     let catalog = key_set(db, "ProductCatalog");
     let image = poster.map(|p| p.name.clone()).unwrap_or_default();
-    let mut ops = Vec::new();
+    let mut ops: Vec<Op> = rating_op.into_iter().collect();
     if let Some(p) = poster {
         ops.extend(cache_op(db, p));
     }
@@ -865,8 +887,8 @@ pub fn plan_edit_title(db: &Database, e: &TitleEdit, poster: Option<&Poster>, al
     if family == MOVIES && !runtime_ok(rt) {
         return Err(format!("runtime {rt:?} must be H:MM, e.g. 1:42"));
     }
-    record(db, "ProductRating", &e.rating_id.to_string())?.ok_or_else(|| format!("unknown rating {}", e.rating_id))?;
-    let mut ops = Vec::new();
+    let (_, rating_op) = rating_record(db, e.rating_id)?;
+    let mut ops: Vec<Op> = rating_op.into_iter().collect();
     if let Some(p) = poster {
         ops.extend(cache_op(db, p));
     }
@@ -1384,6 +1406,36 @@ mod tests {
             assert_eq!(type_family(&db, p.type_id).unwrap(), (p.name.to_string(), GAMES), "{}", p.name);
         }
         assert_eq!(p.ops.len(), 1);
+        // #24: Redbox's profile.data has no AO row; the lists offer it and the first AO title adds it
+        assert!(record(&db, "ProductRating", "20").unwrap().is_none());
+        assert!(lookups(&db).ratings.iter().any(|c| (c.id, c.name.as_str(), c.family) == (20, "AO", GAMES)));
+        let ao = TitleSpec { rating_id: 20, ..game.clone() };
+        let p = plan_new_title(&db, &ao, None, &HashSet::new()).unwrap();
+        let Op::Insert { table: "ProductRating", key, values } = &p.ops[0] else { panic!("{:?}", p.ops) };
+        assert_eq!((key.as_str(), values[1].1.as_str()), ("20", Some(AO_RATING)));
+        assert!(matches!(p.ops[1], Op::Insert { table: "ProductCatalog", .. }) && p.ops.len() == 2);
+        let tmp = std::env::temp_dir().join(format!("rbtm-ao-{}.data", std::process::id()));
+        std::fs::copy(&path, &tmp).unwrap();
+        let changes = {
+            let db2 = Database::open(&tmp).unwrap();
+            let mut tx = db2.begin_write();
+            for op in &p.ops {
+                let Op::Insert { table, values, .. } = op else { unreachable!() };
+                tx.insert(table, values).unwrap();
+            }
+            tx.finish()
+        };
+        vistadb3::apply(&tmp, &changes).unwrap();
+        let db2 = Database::open(&tmp).unwrap();
+        let row = record(&db2, "ProductRating", "20").unwrap().unwrap();
+        assert_eq!((text(&row, "name"), int(&row, "product_family_id")), ("AO".to_string(), Some(GAMES)));
+        assert_eq!(lookups(&db2).ratings.iter().filter(|c| c.id == 20).count(), 1);
+        let again = plan_new_title(&db2, &ao, None, &HashSet::new()).unwrap();
+        assert!(!again.ops.iter().any(|o| matches!(o, Op::Insert { table: "ProductRating", .. })));
+        assert!(db2.verify_reencode().unwrap().1.is_empty());
+        let _ = std::fs::remove_file(&tmp);
+        assert!(plan_new_title(&db, &TitleSpec { rating_id: 20, ..spec.clone() }, None, &HashSet::new()).unwrap_err().contains("product family"));
+        assert!(plan_new_title(&db, &TitleSpec { rating_id: 9, ..game.clone() }, None, &HashSet::new()).unwrap_err().contains("unknown rating 9"));
         // #15: a game type sent for a movie (or the other way round) is refused when family is given
         let wrong = TitleSpec { family: Some(MOVIES), ..game.clone() };
         assert!(plan_new_title(&db, &wrong, None, &HashSet::new()).unwrap_err().contains("not a movie format"));

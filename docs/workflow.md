@@ -64,7 +64,7 @@ copy the DB files back to the kiosk (outside the app)
 |---|---|
 | long_name, sort_name | IGDB name + " " + platform name (no article stripping) |
 | product_type_id | game ProductType (family 2) whose name = selected platform |
-| rating_id | ProductRating by mapped ESRB name (EC, E, E10+ -> "E 10+", T, M -> "M (17+)", RP) |
+| rating_id | ProductRating by mapped ESRB name (EC, E, E10+ -> "E 10+", T, M -> "M (17+)", RP, AO). Redbox's profile.data has no AO row, so the app offers AO (id 20, the kiosk's own id for it) anyway and adds the row when the first AO title is saved |
 | genres | IGDB genres mapped (Hack and slash, Arcade, Shooter, Adventure -> Action-Games; Fighting; Music, Quiz/Trivia -> Music & Party; Sport, Racing -> Sports; Point-and-click, Puzzle, Card & Board, Pinball, Platform -> Family), kept if valid for ProductFamily 2 |
 | starring `{ "N/A" }`, directors `{ "NA" }`, running_time "", studio "", box_office_gross 0, stars 1 | constants |
 | dates | IGDB release date, same `yyyyMMddHHmmss` fields as movies |

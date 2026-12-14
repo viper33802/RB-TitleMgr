@@ -65,6 +65,7 @@ fn esrb_to_redbox(r: &str) -> Option<&'static str> {
         "T" => Some("T"),
         "M" | "M17+" => Some("M (17+)"),
         "RP" => Some("RP"),
+        "AO" => Some("AO"),
         _ => None,
     }
 }
@@ -515,7 +516,7 @@ mod tests {
         let c = |id, name: &str, family| Choice { id, name: name.into(), family, warning: None };
         Lookups {
             types: vec![c(1, "DVD", 1), c(18, "Nintendo Switch", 2), c(11, "PS4", 2), c(20, "PS5", 2)],
-            ratings: vec![c(7, "PG-13", 1), c(10, "NR", 1), c(16, "E 10+", 2), c(18, "M (17+)", 2)],
+            ratings: vec![c(7, "PG-13", 1), c(10, "NR", 1), c(16, "E 10+", 2), c(18, "M (17+)", 2), c(20, "AO", 2)],
             genres: vec![
                 c(1000, "Action & Adventure", 1),
                 c(1103, "Action", 1),
@@ -606,6 +607,15 @@ mod tests {
         let p = map_igdb_game(&old, 11, &lk());
         assert_eq!(p.rating_id, Some(18));
         assert_eq!(p.release_date, "");
+        // #24: Adults Only, old enum 12 and new "AO"
+        for g in [
+            serde_json::json!({"name": "G", "age_ratings": [{"category": 1, "rating": 12}]}),
+            serde_json::json!({"name": "G", "age_ratings": [{"organization": {"id": 1}, "rating_category": {"rating": "AO"}}]}),
+        ] {
+            let p = map_igdb_game(&g, 11, &lk());
+            assert_eq!((p.rating_name.as_str(), p.rating_id), ("AO", Some(20)));
+            assert!(p.notes.is_empty(), "{:?}", p.notes);
+        }
     }
 
     #[test]
