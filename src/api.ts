@@ -290,6 +290,7 @@ export const api = {
   titleGroups: () => call<GroupRow[]>("title_groups"),
   carouselView: () => call<CarouselView>("carousel_view"),
   carouselFront: (productId: number) => call<void>("carousel_front", { productId }),
+  carouselMove: (productId: number, up: boolean) => call<void>("carousel_move", { productId, up }),
   titleCarousel: (productId: number, add: boolean) => call<TitleEdit>("title_carousel", { productId, add }),
   posterPreview: (poster: PosterSource) => call<string>("poster_preview", { poster }),
   barcodeOptions: (productId: number) => call<BarcodeOptions>("barcode_options", { productId }),

@@ -276,6 +276,7 @@ commands! {
     sync title_groups => session::title_groups {}
     sync carousel_view => session::carousel_view {}
     sync carousel_front => session::carousel_front { product_id: i64 }
+    sync carousel_move => session::carousel_move { product_id: i64, up: bool }
     sync barcode_options => session::barcode_options { product_id: u32 }
     sync barcode_check => session::barcode_check { barcode: String, product_id: u32 }
     sync session_get => session::session_get {}

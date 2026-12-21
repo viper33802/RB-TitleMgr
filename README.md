@@ -62,7 +62,7 @@ The movies the kiosk home screen cycles through while idle, in the kiosk's order
 - Below the list are the New Releases titles the kiosk tops up from.
 - If fewer than 9 qualify, the kiosk hides the carousel.
 
-Each row has *Move to front* and *Remove*, and *Add a movie...* adds one. Stock levels are only known on the kiosk, so the list shows what *can* be shown.
+Each row has ▲ ▼ arrows (move one place within Hit Movies or Top 20), *Move to front* and *Remove*, and *Add a movie...* adds one. Stock levels are only known on the kiosk, so the list shows what *can* be shown.
 
 ![Carousel](docs/screenshots/carousel.png)
 

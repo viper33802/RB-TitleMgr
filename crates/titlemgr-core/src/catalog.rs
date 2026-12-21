@@ -941,6 +941,83 @@ pub fn plan_carousel_front(db: &Database, product_id: i64, today: &str) -> Res<P
     Ok(Plan { ops, result: PlanResult { product_id, group_id: None, long_name: String::new(), summary: format!("title {product_id} moved to the front of the carousel") } })
 }
 
+/// Kiosk carousel order: is `a` shown before `b`? (newest sort date, then box office, then
+/// sort name, all descending; the same order as `carousel_view`).
+fn carousel_before(a: (&str, f64, &str), b: (&str, f64, &str)) -> bool {
+    use std::cmp::Ordering::*;
+    match a.0.cmp(b.0) {
+        Greater => true,
+        Less => false,
+        Equal => match a.1.partial_cmp(&b.1).unwrap_or(Equal) {
+            Greater => true,
+            Less => false,
+            Equal => a.2.to_lowercase() > b.2.to_lowercase(),
+        },
+    }
+}
+
+/// New sort keys (yyyyMMddHHmmss) that move the row at `index` of one carousel list (rows as
+/// (sort key, box office, name), in kiosk order) one place up or down. Rows below the swapped
+/// pair keep their keys; the upper one of the pair, and rows above it only where needed, get
+/// the key of the row below them plus a second. Returns (index, new key) for each changed row.
+fn carousel_step_keys(rows: &[(String, f64, String)], index: usize, up: bool) -> Res<Vec<(usize, String)>> {
+    if index >= rows.len() {
+        return Err("title is not in this carousel list".into());
+    }
+    let top = match (up, index) {
+        (true, 0) => return Err("already first in its list".into()),
+        (true, i) => i - 1,
+        (false, i) if i + 1 >= rows.len() => return Err("already last in its list".into()),
+        (false, i) => i,
+    };
+    // the wanted order (indexes into rows), with its keys
+    let mut order: Vec<usize> = (0..rows.len()).collect();
+    order.swap(top, top + 1);
+    let mut keys: Vec<String> = order.iter().map(|&i| rows[i].0.clone()).collect();
+    let plus_second = |k: &str| -> Res<String> {
+        let t = chrono::NaiveDateTime::parse_from_str(k, "%Y%m%d%H%M%S").map_err(|e| format!("sort date {k:?}: {e}"))?;
+        Ok((t + chrono::Duration::seconds(1)).format("%Y%m%d%H%M%S").to_string())
+    };
+    let mut changed = Vec::new();
+    for j in (0..=top).rev() {
+        let (a, b) = (&rows[order[j]], &rows[order[j + 1]]);
+        if j < top && carousel_before((&keys[j], a.1, &a.2), (&keys[j + 1], b.1, &b.2)) {
+            break; // the rest above is unchanged and already in order
+        }
+        keys[j] = plus_second(&keys[j + 1])?;
+        changed.push((order[j], keys[j].clone()));
+    }
+    Ok(changed)
+}
+
+/// Moves a title's group one place up or down within its carousel list (Hit Movies or Top 20)
+/// by rewriting sort dates (see `carousel_step_keys`) on every format of the groups it changes.
+pub fn plan_carousel_move(db: &Database, product_id: i64, up: bool) -> Res<Plan> {
+    let view = carousel_view(db);
+    let row = view.flagged.iter().find(|r| r.product_id == product_id || r.formats.iter().any(|f| f.product_id == product_id)).ok_or("title is not in the carousel")?;
+    let hit = row.genre_ids.contains(&HIT_MOVIES);
+    let list: Vec<&GroupRow> = view.flagged.iter().filter(|r| r.genre_ids.contains(&HIT_MOVIES) == hit).collect();
+    let index = list.iter().position(|r| r.key == row.key).ok_or("title is not in the carousel")?;
+    let rows: Vec<(String, f64, String)> = list.iter().map(|r| (r.sort_key.clone(), r.box_office_gross, r.name.clone())).collect();
+    let name = if hit { "Hit Movies" } else { "Top 20" };
+    let changed = carousel_step_keys(&rows, index, up).map_err(|e| format!("{}: {e} ({name})", row.name))?;
+    let mut ops = Vec::new();
+    for (i, key) in changed {
+        let members = match rollup_group(db, list[i].product_id) {
+            Some((_, g)) => group_members(&g),
+            None => vec![list[i].product_id],
+        };
+        for m in &members {
+            let Some(mut r) = record(db, "ProductCatalog", &m.to_string())? else { continue };
+            r.set("sort_date", RV::str(&kiosk_date(&key)?));
+            ops.push(kv("ProductCatalog", m.to_string(), &r, false));
+        }
+    }
+    check_catalog_ops(&ops)?;
+    let dir = if up { "up" } else { "down" };
+    Ok(Plan { ops, result: PlanResult { product_id, group_id: None, long_name: String::new(), summary: format!("title {product_id} moved {dir} in the carousel") } })
+}
+
 // ------------------------------------------------------------------ title list (one row per title)
 
 #[derive(Debug, Clone, Serialize)]
@@ -1298,6 +1375,58 @@ mod tests {
         eprintln!("carousel: {} flagged; first: {:?}", c.flagged.len(), c.flagged.iter().take(3).map(|r| (&r.name, &r.sort_date)).collect::<Vec<_>>());
         assert!(!c.flagged.is_empty() && c.flagged.len() <= 75);
         assert!(c.flagged.windows(2).take(5).all(|w| w[0].sort_date >= w[1].sort_date) || c.flagged.len() < 2);
+    }
+
+    /// Applies carousel_step_keys and returns the names in the new kiosk order.
+    fn step(rows: &[(&str, f64, &str)], index: usize, up: bool) -> (Vec<String>, usize) {
+        let mut rows: Vec<(String, f64, String)> = rows.iter().map(|(k, g, n)| (k.to_string(), *g, n.to_string())).collect();
+        let changed = carousel_step_keys(&rows, index, up).unwrap();
+        for (i, k) in &changed {
+            rows[*i].0 = k.clone();
+        }
+        let mut sorted = rows.clone();
+        sorted.sort_by(|a, b| if carousel_before((&a.0, a.1, &a.2), (&b.0, b.1, &b.2)) { std::cmp::Ordering::Less } else { std::cmp::Ordering::Greater });
+        (sorted.into_iter().map(|r| r.2).collect(), changed.len())
+    }
+
+    #[test]
+    fn carousel_step_moves_one_place() {
+        let rows = [("20261201000000", 0.0, "A"), ("20261115000000", 0.0, "B"), ("20261101000000", 0.0, "C"), ("20261001000000", 0.0, "D")];
+        assert_eq!(step(&rows, 2, true), (vec!["A".into(), "C".into(), "B".into(), "D".into()], 1));
+        assert_eq!(step(&rows, 1, false), (vec!["A".into(), "C".into(), "B".into(), "D".into()], 1));
+        assert_eq!(step(&rows, 1, true), (vec!["B".into(), "A".into(), "C".into(), "D".into()], 1));
+        assert_eq!(step(&rows, 3, true).0, ["A", "B", "D", "C"]);
+        assert!(carousel_step_keys(&rows.iter().map(|(k, g, n)| (k.to_string(), *g, n.to_string())).collect::<Vec<_>>(), 0, true).is_err());
+        assert!(carousel_step_keys(&rows.iter().map(|(k, g, n)| (k.to_string(), *g, n.to_string())).collect::<Vec<_>>(), 3, false).is_err());
+    }
+
+    #[test]
+    fn carousel_step_handles_ties() {
+        // same sort date throughout (ordered by box office): moving C up must not pass A
+        let rows = [("20261101000000", 30.0, "A"), ("20261101000000", 20.0, "B"), ("20261101000000", 10.0, "C")];
+        let (order, changed) = step(&rows, 2, true);
+        assert_eq!(order, ["A", "C", "B"]);
+        assert_eq!(changed, 2, "A is bumped a second above C");
+        // keys one second apart: bumping C ties with A, so A moves up too
+        let rows = [("20261101000002", 0.0, "A"), ("20261101000001", 0.0, "B"), ("20261101000000", 0.0, "C")];
+        assert_eq!(step(&rows, 2, true).0, ["A", "C", "B"]);
+        // day rollover
+        let rows = [("20261231235959", 0.0, "A"), ("20261231235959", 0.0, "B")];
+        assert_eq!(step(&rows, 0, false).0, ["B", "A"]);
+    }
+
+    #[test]
+    fn carousel_move_on_sample() {
+        let Ok(path) = std::env::var("VISTADB_SAMPLE") else { return };
+        let db = Database::open(&path).unwrap();
+        let c = carousel_view(&db);
+        let hit: Vec<&GroupRow> = c.flagged.iter().filter(|r| r.genre_ids.contains(&HIT_MOVIES)).collect();
+        if hit.len() < 2 {
+            return;
+        }
+        let p = plan_carousel_move(&db, hit[1].product_id, true).unwrap();
+        assert!(!p.ops.is_empty());
+        assert!(plan_carousel_move(&db, hit[0].product_id, true).unwrap_err().contains("already first"));
     }
 
     #[test]

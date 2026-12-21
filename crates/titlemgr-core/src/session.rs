@@ -314,6 +314,15 @@ pub fn carousel_front(cx: &Ctx, product_id: i64) -> Res<()> {
     apply_plan(cx, &plan)
 }
 
+/// Moves a title one place up or down in its carousel list (Hit Movies or Top 20).
+pub fn carousel_move(cx: &Ctx, product_id: i64, up: bool) -> Res<()> {
+    let plan = {
+        let st = cx.state.read().map_err(err)?;
+        catalog::plan_carousel_move(st.db.as_ref().ok_or("profile.data is not open (Settings > Data files > Save & open)")?, product_id, up)?
+    };
+    apply_plan(cx, &plan)
+}
+
 /// A poster image for a new or edited title: a file on this machine (a downloaded TMDB/IGDB
 /// poster, or a file picked in the desktop app), or the image itself (uploaded from a browser).
 #[derive(Debug, Clone, Deserialize)]
