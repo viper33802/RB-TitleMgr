@@ -12,7 +12,8 @@
 #                  version, for hosts such as the RB-Recomp kiosk web UI.
 #                  Uses the job's own GITEA_TOKEN (docs/crates-registry.md).
 # On a tag, each job attaches its files to the Gitea release (created as a
-# pre-release by scripts/gitea-release-upload.sh if needed). File names use the
+# pre-release by scripts/gitea-release-upload.sh if needed). The build jobs then copy
+# them to the GitHub release (scripts/github-release-upload.sh, docs/ci.md). File names use the
 # tag; the app's own version is still the one in src-tauri/tauri.conf.json.
 name: release
 
@@ -95,6 +96,16 @@ jobs:
           TAG: ${{ gitea.ref_name }}
         run: scripts/gitea-release-upload.sh release-files/*
 
+      - name: Copy to GitHub release
+        if: ${{ startsWith(gitea.ref, 'refs/tags/') }}
+        env:
+          TOKEN: ${{ secrets.GITEA_TOKEN }}
+          API: ${{ gitea.server_url }}/api/v1/repos/${{ gitea.repository }}
+          TAG: ${{ gitea.ref_name }}
+          GH_TOKEN: ${{ secrets.GH_RELEASE_TOKEN }}
+          GH_REPO: viper33802/RB-TitleMgr
+        run: scripts/github-release-upload.sh release-files/*
+
   # Runs directly on the Mac. The runner's LaunchAgent PATH has no Node.js
   # (installed through nvm), so JavaScript actions (checkout, upload-artifact)
   # can't run: every step is plain shell, and Node is put on PATH by hand.
@@ -151,6 +162,16 @@ jobs:
           API: ${{ gitea.server_url }}/api/v1/repos/${{ gitea.repository }}
           TAG: ${{ gitea.ref_name }}
         run: scripts/gitea-release-upload.sh release-files/*
+
+      - name: Copy to GitHub release
+        if: ${{ startsWith(gitea.ref, 'refs/tags/') }}
+        env:
+          TOKEN: ${{ secrets.GITEA_TOKEN }}
+          API: ${{ gitea.server_url }}/api/v1/repos/${{ gitea.repository }}
+          TAG: ${{ gitea.ref_name }}
+          GH_TOKEN: ${{ secrets.GH_RELEASE_TOKEN }}
+          GH_REPO: viper33802/RB-TitleMgr
+        run: scripts/github-release-upload.sh release-files/*
 
   crates:
     if: ${{ startsWith(gitea.ref, 'refs/tags/') }}

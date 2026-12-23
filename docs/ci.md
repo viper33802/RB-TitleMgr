@@ -1,8 +1,8 @@
 # CI and release builds
 
-Last updated: 2026-11-28
+Last updated: 2026-12-22
 
-Builds run on Gitea Actions at `https://git.lunatick.dedyn.io` ([Actions tab](https://git.lunatick.dedyn.io/Viper33802/RB-TitleMgr/actions)). Testers get installers only from Gitea releases, never from local builds.
+Builds run on Gitea Actions at `https://git.lunatick.dedyn.io` ([Actions tab](https://git.lunatick.dedyn.io/Viper33802/RB-TitleMgr/actions)). Testers get installers only from releases built here (also copied to GitHub), never from local builds.
 
 ## Workflows
 
@@ -39,3 +39,11 @@ git push origin v0.1.0-alpha.1
 ```
 
 Both jobs attach their files to the same release. To check a release build without publishing, run the `release` workflow manually from the Actions tab (Linux/Windows installers are kept as a run artifact; the macOS job only builds).
+
+## GitHub copy
+
+The repo and its tags reach [GitHub](https://github.com/viper33802/RB-TitleMgr) through a Gitea push mirror. Releases are not part of a mirror, so each build job also uploads its files to the GitHub release for the tag (`scripts/github-release-upload.sh`).
+
+- **Secret:** `GH_RELEASE_TOKEN` in the Gitea repo's Actions secrets: a GitHub fine-grained token for this repository only, with *Contents: Read and write*. It expires, so renew it when the step starts failing with 401. Without it the step is skipped with a warning.
+- **Mirror:** turn on *Sync when new commits are pushed*. The step waits up to 30 minutes for the tag to arrive; if it gives up, synchronize the mirror and re-run the job.
+- **Notes:** title and notes are copied from the Gitea release when the GitHub release is first created. Later edits are not copied.
