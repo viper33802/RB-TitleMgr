@@ -1,6 +1,6 @@
 [package]
 name = "rb-titlemgr"
-version = "0.1.2"
+version = "0.1.3"
 description = "Redbox TitleManager"
 authors = ["viper33802"]
 edition.workspace = true

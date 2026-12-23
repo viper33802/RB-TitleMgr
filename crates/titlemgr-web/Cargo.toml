@@ -2,7 +2,7 @@
 name = "titlemgr-web"
 description = "RB TitleManager's web front end (the Vite build), embedded so any host can serve it without Node"
 # Released together with titlemgr-core and titlemgr-http, same version.
-version = "0.1.2"
+version = "0.1.3"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
